@@ -117,9 +117,21 @@ fn build_response(path: &str, query: &str, range_header: Option<&str>, audio: &[
             "200 OK",
             r#"{"subsonic-response":{"status":"ok","version":"1.16.1","openSubsonicExtensions":[{"name":"formPost","versions":[1]},{"name":"transcodeOffset","versions":[1]}]}}"#,
         ),
-        "/rest/getArtists.view" => json_response(
+        "/rest/getArtists.view" => {
+            if query.contains("u=emptyuser") {
+                return json_response(
+                    "200 OK",
+                    r#"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":70,"message":"Library not found or empty"}}}"#,
+                );
+            }
+            json_response(
+                "200 OK",
+                r#"{"subsonic-response":{"status":"ok","version":"1.16.1","artists":{"index":[{"name":"B","artist":[{"id":"art-1","name":"Boards of Canada","albumCount":4}]}]}}}"#,
+            )
+        }
+        "/rest/getMusicFolders.view" => json_response(
             "200 OK",
-            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","artists":{"index":[{"name":"B","artist":[{"id":"art-1","name":"Boards of Canada","albumCount":4}]}]}}}"#,
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","musicFolders":{"musicFolder":[{"id":1,"name":"Music"}]}}}"#,
         ),
         "/rest/getAlbum.view" => json_response(
             "200 OK",
@@ -303,5 +315,20 @@ async fn range_streaming_and_seek_reader_work_over_http() -> Result<(), Box<dyn 
             .skip(1)
             .all(|r| r.range_header.as_deref() != Some("bytes=0-1023"))
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn client_treats_navidrome_error_70_as_empty_library()
+-> Result<(), Box<dyn std::error::Error>> {
+    let server = MockServer::start(Vec::new()).await?;
+    let client = make_client(&server.base_url, "emptyuser")?;
+
+    let folders = client.get_music_folders().await?;
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].id, "1");
+
+    let artists = client.get_artists().await?;
+    assert!(artists.is_empty());
     Ok(())
 }

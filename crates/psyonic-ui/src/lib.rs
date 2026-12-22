@@ -4,13 +4,16 @@
 //! `iced` (Elm/MVU) targeting Linux `Wayland`-first (+ `X11`) while staying portable to macOS and
 //! Windows. Visual design tokens and layout mirror `Psysonic/psysonic`.
 
+pub mod icons;
 pub mod state;
 pub mod theme;
 pub mod view;
 
 use psyonic_core::PlaybackState;
 
-pub use state::{AppState, MAX_COVER_TEXTURES, Message, NavSection, ServerForm, UiEffect};
+pub use state::{
+    AppState, MAX_COVER_TEXTURES, Message, NavSection, QueueTab, ServerForm, UiEffect,
+};
 pub use theme::{Palette, PsyonicTheme};
 pub use view::{MAX_VISIBLE_ROWS, format_duration_ms, view};
 

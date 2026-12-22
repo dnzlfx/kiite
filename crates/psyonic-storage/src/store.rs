@@ -437,6 +437,38 @@ impl SqliteLibraryStore {
         })
     }
 
+    /// Lists up to `limit` tracks across `server_id` sorted by artist, album, disc, and track.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] on lock poisoning or `SQLite` failure.
+    pub fn list_tracks(
+        &self,
+        server_id: &ServerId,
+        limit: usize,
+    ) -> Result<Vec<Track>, StorageError> {
+        let limit_i64 = usize_to_i64(limit.max(1), "list_tracks.limit")?;
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, title, album_id, album_title, artist_id, artist_name,
+                        track_number, disc_number, duration_ms, bit_rate_kbps, sample_rate_hz,
+                        bit_depth, channels, content_type, suffix, size_bytes, cover_art_id,
+                        starred, replay_gain_track_db, replay_gain_album_db
+                 FROM tracks
+                 WHERE server_id = ?1
+                 ORDER BY artist_name COLLATE NOCASE, COALESCE(album_title, '') COLLATE NOCASE,
+                          COALESCE(disc_number, 1), COALESCE(track_number, 0), title COLLATE NOCASE
+                 LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![server_id.as_str(), limit_i64], row_to_track)?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row??);
+            }
+            Ok(out)
+        })
+    }
+
     /// Lists tracks belonging to an album ordered by disc number and track number.
     ///
     /// # Errors

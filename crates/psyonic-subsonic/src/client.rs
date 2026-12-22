@@ -15,8 +15,8 @@ use crate::SubsonicClient;
 use crate::auth::{AuthParams, Credentials};
 use crate::dto::{
     AlbumList2Payload, AlbumListType, ArtistsPayload, EmptyPayload, ExtensionsPayload, Lyrics,
-    LyricsListPayload, PlaylistsPayload, Search3Payload, SingleAlbumPayload, SingleArtistPayload,
-    SinglePlaylistPayload, parse_envelope,
+    LyricsListPayload, MusicFolder, MusicFoldersPayload, PlaylistsPayload, Search3Payload,
+    SingleAlbumPayload, SingleArtistPayload, SinglePlaylistPayload, parse_envelope,
 };
 use crate::error::SubsonicError;
 use crate::range::{
@@ -156,27 +156,70 @@ impl SubsonicHttpClient {
         Ok(caps)
     }
 
+    /// Fetches all music library folders configured on the server (`getMusicFolders.view`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsonicError`] on transport, API, or decode failure.
+    pub async fn get_music_folders(&self) -> Result<Vec<MusicFolder>, SubsonicError> {
+        let (_, payload) = self
+            .get_json::<MusicFoldersPayload>("getMusicFolders.view", &[])
+            .await?;
+        Ok(payload
+            .and_then(|p| p.music_folders)
+            .map(|c| {
+                c.music_folder
+                    .into_iter()
+                    .map(crate::dto::MusicFolderDto::into_domain)
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     /// Fetches all indexed artists (`getArtists.view`).
+    ///
+    /// Returns `Ok(Vec::new())` when the server responds with Subsonic code `70` (empty library).
     ///
     /// # Errors
     ///
     /// Returns [`SubsonicError`] on transport, API, or decode failure.
     pub async fn get_artists(&self) -> Result<Vec<Artist>, SubsonicError> {
-        let (_, payload) = self
-            .get_json::<ArtistsPayload>("getArtists.view", &[])
-            .await?;
-        let artists = payload
-            .and_then(|p| p.artists)
-            .map(|container| {
-                container
-                    .index
-                    .into_iter()
-                    .flat_map(|bucket| bucket.artist)
-                    .map(crate::dto::ArtistDto::into_core)
-                    .collect()
-            })
-            .unwrap_or_default();
-        Ok(artists)
+        self.get_artists_in_folder(None).await
+    }
+
+    /// Fetches indexed artists optionally scoped to a specific music folder (`getArtists.view`).
+    ///
+    /// Returns `Ok(Vec::new())` when the server responds with Subsonic code `70` (empty library).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsonicError`] on transport, API, or decode failure.
+    pub async fn get_artists_in_folder(
+        &self,
+        music_folder_id: Option<&str>,
+    ) -> Result<Vec<Artist>, SubsonicError> {
+        let mut params = Vec::new();
+        if let Some(fid) = music_folder_id {
+            params.push(("musicFolderId", fid));
+        }
+        match self
+            .get_json::<ArtistsPayload>("getArtists.view", &params)
+            .await
+        {
+            Ok((_, payload)) => Ok(payload
+                .and_then(|p| p.artists)
+                .map(|container| {
+                    container
+                        .index
+                        .into_iter()
+                        .flat_map(|bucket| bucket.artist)
+                        .map(crate::dto::ArtistDto::into_core)
+                        .collect()
+                })
+                .unwrap_or_default()),
+            Err(SubsonicError::Api { code: 70, .. }) => Ok(Vec::new()),
+            Err(err) => Err(err),
+        }
     }
 
     /// Fetches a single artist and their albums (`getArtist.view`).
@@ -199,6 +242,8 @@ impl SubsonicHttpClient {
 
     /// Fetches a paginated album list (`getAlbumList2.view`).
     ///
+    /// Returns `Ok(Vec::new())` when the server responds with Subsonic code `70` (empty library).
+    ///
     /// # Errors
     ///
     /// Returns [`SubsonicError`] on transport, API, or decode failure.
@@ -208,28 +253,50 @@ impl SubsonicHttpClient {
         size: u32,
         offset: u32,
     ) -> Result<Vec<Album>, SubsonicError> {
+        self.get_album_list2_in_folder(list_type, size, offset, None)
+            .await
+    }
+
+    /// Fetches a paginated album list optionally scoped to a specific music folder.
+    ///
+    /// Returns `Ok(Vec::new())` when the server responds with Subsonic code `70` (empty library).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsonicError`] on transport, API, or decode failure.
+    pub async fn get_album_list2_in_folder(
+        &self,
+        list_type: AlbumListType,
+        size: u32,
+        offset: u32,
+        music_folder_id: Option<&str>,
+    ) -> Result<Vec<Album>, SubsonicError> {
         let size_s = size.to_string();
         let offset_s = offset.to_string();
-        let (_, payload) = self
-            .get_json::<AlbumList2Payload>(
-                "getAlbumList2.view",
-                &[
-                    ("type", list_type.as_query_str()),
-                    ("size", size_s.as_str()),
-                    ("offset", offset_s.as_str()),
-                ],
-            )
-            .await?;
-        let albums = payload
-            .and_then(|p| p.album_list2)
-            .map(|c| {
-                c.album
-                    .into_iter()
-                    .map(crate::dto::AlbumDto::into_core)
-                    .collect()
-            })
-            .unwrap_or_default();
-        Ok(albums)
+        let mut params = vec![
+            ("type", list_type.as_query_str()),
+            ("size", size_s.as_str()),
+            ("offset", offset_s.as_str()),
+        ];
+        if let Some(fid) = music_folder_id {
+            params.push(("musicFolderId", fid));
+        }
+        match self
+            .get_json::<AlbumList2Payload>("getAlbumList2.view", &params)
+            .await
+        {
+            Ok((_, payload)) => Ok(payload
+                .and_then(|p| p.album_list2)
+                .map(|c| {
+                    c.album
+                        .into_iter()
+                        .map(crate::dto::AlbumDto::into_core)
+                        .collect()
+                })
+                .unwrap_or_default()),
+            Err(SubsonicError::Api { code: 70, .. }) => Ok(Vec::new()),
+            Err(err) => Err(err),
+        }
     }
 
     /// Fetches a single album and its tracks (`getAlbum.view`).

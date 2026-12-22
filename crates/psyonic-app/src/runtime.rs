@@ -116,11 +116,13 @@ impl AppRuntime {
                 }
                 let cached_artists = rt.store.list_artists(&profile.id).unwrap_or_default();
                 let cached_albums = rt.store.list_albums(&profile.id, None).unwrap_or_default();
+                let cached_tracks = rt.store.list_tracks(&profile.id, 500).unwrap_or_default();
                 let cached_playlists = rt.store.list_playlists(&profile.id).unwrap_or_default();
                 let mut msgs = vec![
                     Message::ProfileLoaded(profile.clone()),
                     Message::ArtistsLoaded(cached_artists),
                     Message::AllAlbumsLoaded(cached_albums),
+                    Message::AllTracksLoaded(cached_tracks),
                     Message::PlaylistsLoaded(cached_playlists),
                 ];
 
@@ -137,12 +139,22 @@ impl AppRuntime {
                         {
                             Ok(client) => match client.ping().await {
                                 Ok(_) => {
+                                    let recent = client
+                                        .get_album_list2(AlbumListType::Newest, 20, 0)
+                                        .await
+                                        .unwrap_or_default();
+                                    let discover = client
+                                        .get_album_list2(AlbumListType::Random, 20, 0)
+                                        .await
+                                        .unwrap_or_default();
                                     if let Ok(mut guard) = rt.subsonic.write() {
                                         *guard = Some(client);
                                     }
                                     msgs.push(Message::ConnectionUpdated(
                                         ConnectionStatus::Connected,
                                     ));
+                                    msgs.push(Message::RecentAlbumsLoaded(recent));
+                                    msgs.push(Message::DiscoverAlbumsLoaded(discover));
                                 }
                                 Err(err) if err.is_auth_error() => {
                                     msgs.push(Message::ConnectionUpdated(
@@ -189,8 +201,11 @@ impl AppRuntime {
             UiEffect::SelectArtist(artist_id) => self.load_albums(artist_id),
             UiEffect::SelectAlbum(album_id) => self.load_album_tracks(album_id),
             UiEffect::SelectPlaylist(playlist_id) => self.load_playlist_tracks(playlist_id),
+            UiEffect::PlayAlbumById(album_id) => self.play_album_by_id(album_id),
+            UiEffect::EnqueueAlbumById(album_id) => self.enqueue_album_by_id(album_id),
             UiEffect::SearchLibrary(query) => self.search_library(query),
             UiEffect::PlayTrackNow(track) => self.play_track(track),
+            UiEffect::LoadLyrics(track_id) => self.load_lyrics(track_id),
             UiEffect::DispatchPlayerCommand(cmd) => self.dispatch_player_command(cmd),
             UiEffect::ScrobbleCompleted(track_id) => self.scrobble_completed(track_id),
             UiEffect::LoadCoverArt(cover_id) => self.load_cover_art(cover_id),
@@ -350,6 +365,7 @@ impl AppRuntime {
         .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn sync_library(&self) -> Task<Message> {
         let rt = self.clone();
         Task::perform(
@@ -361,7 +377,9 @@ impl AppRuntime {
                 };
                 let server_id = client.profile().id.clone();
 
-                let artists = match client.get_artists().await {
+                let folders = client.get_music_folders().await.unwrap_or_default();
+
+                let mut artists = match client.get_artists().await {
                     Ok(a) => a,
                     Err(err) => {
                         return vec![
@@ -374,6 +392,20 @@ impl AppRuntime {
                         ];
                     }
                 };
+                if artists.is_empty() && !folders.is_empty() {
+                    let mut seen = std::collections::HashSet::new();
+                    for folder in &folders {
+                        if let Ok(folder_artists) =
+                            client.get_artists_in_folder(Some(&folder.id)).await
+                        {
+                            for artist in folder_artists {
+                                if seen.insert(artist.id.clone()) {
+                                    artists.push(artist);
+                                }
+                            }
+                        }
+                    }
+                }
 
                 let mut albums = Vec::new();
                 let mut offset = 0_u32;
@@ -403,6 +435,47 @@ impl AppRuntime {
                         }
                     }
                 }
+                if albums.is_empty() && !folders.is_empty() {
+                    let mut seen = std::collections::HashSet::new();
+                    for folder in &folders {
+                        let mut f_offset = 0_u32;
+                        loop {
+                            match client
+                                .get_album_list2_in_folder(
+                                    AlbumListType::AlphabeticalByName,
+                                    SYNC_PAGE_SIZE,
+                                    f_offset,
+                                    Some(&folder.id),
+                                )
+                                .await
+                            {
+                                Ok(page) if page.is_empty() => break,
+                                Ok(page) => {
+                                    let count = u32::try_from(page.len()).unwrap_or(0);
+                                    for album in page {
+                                        if seen.insert(album.id.clone()) {
+                                            albums.push(album);
+                                        }
+                                    }
+                                    if count < SYNC_PAGE_SIZE {
+                                        break;
+                                    }
+                                    f_offset = f_offset.saturating_add(count);
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                }
+
+                let recent_albums = client
+                    .get_album_list2(AlbumListType::Newest, 20, 0)
+                    .await
+                    .unwrap_or_default();
+                let discover_albums = client
+                    .get_album_list2(AlbumListType::Random, 20, 0)
+                    .await
+                    .unwrap_or_default();
 
                 let mut tracks = Vec::new();
                 for chunk in albums.chunks(SYNC_ALBUM_CONCURRENCY) {
@@ -433,16 +506,22 @@ impl AppRuntime {
                     .store
                     .replace_server_library(&server_id, &artists, &albums, &tracks, now)
                 {
-                    Ok(snap) => vec![
-                        Message::ArtistsLoaded(artists),
-                        Message::AllAlbumsLoaded(albums),
-                        Message::PlaylistsLoaded(playlists),
-                        Message::SyncUpdated(SyncProgress {
-                            phase: SyncPhase::Completed,
-                            processed: snap.track_count,
-                            total: Some(snap.track_count),
-                        }),
-                    ],
+                    Ok(snap) => {
+                        let ui_tracks: Vec<Track> = tracks.into_iter().take(500).collect();
+                        vec![
+                            Message::ArtistsLoaded(artists),
+                            Message::AllAlbumsLoaded(albums),
+                            Message::RecentAlbumsLoaded(recent_albums),
+                            Message::DiscoverAlbumsLoaded(discover_albums),
+                            Message::AllTracksLoaded(ui_tracks),
+                            Message::PlaylistsLoaded(playlists),
+                            Message::SyncUpdated(SyncProgress {
+                                phase: SyncPhase::Completed,
+                                processed: snap.track_count,
+                                total: Some(snap.track_count),
+                            }),
+                        ]
+                    }
                     Err(err) => vec![
                         Message::SyncUpdated(SyncProgress {
                             phase: SyncPhase::Failed(err.to_string()),
@@ -542,6 +621,74 @@ impl AppRuntime {
                 store.list_album_tracks(&sid, &album_id).unwrap_or_default()
             },
             Message::AlbumTracksLoaded,
+        )
+    }
+
+    fn play_album_by_id(&self, album_id: AlbumId) -> Task<Message> {
+        let store = Arc::clone(&self.store);
+        let server_id = self.active_server_id();
+        Task::perform(
+            async move {
+                let Some(sid) = server_id else {
+                    return Vec::new();
+                };
+                store.list_album_tracks(&sid, &album_id).unwrap_or_default()
+            },
+            |tracks| {
+                if tracks.is_empty() {
+                    vec![]
+                } else {
+                    vec![Message::AlbumTracksLoaded(tracks), Message::PlayAlbumTracks]
+                }
+            },
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn enqueue_album_by_id(&self, album_id: AlbumId) -> Task<Message> {
+        let store = Arc::clone(&self.store);
+        let server_id = self.active_server_id();
+        Task::perform(
+            async move {
+                let Some(sid) = server_id else {
+                    return Vec::new();
+                };
+                store.list_album_tracks(&sid, &album_id).unwrap_or_default()
+            },
+            |tracks| {
+                let mut msgs = vec![Message::AlbumTracksLoaded(tracks.clone())];
+                for t in tracks {
+                    msgs.push(Message::EnqueueTrack(t.id));
+                }
+                msgs
+            },
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn load_lyrics(&self, track_id: TrackId) -> Task<Message> {
+        let rt = self.clone();
+        let req_id = track_id.clone();
+        Task::perform(
+            async move {
+                let client = rt.subsonic.read().ok().and_then(|g| g.clone())?;
+                let lyrics = client.get_lyrics(&req_id).await.ok().flatten()?;
+                if lyrics.synced && !lyrics.lines.is_empty() {
+                    let joined = lyrics
+                        .lines
+                        .into_iter()
+                        .map(|l| l.text)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    Some(joined)
+                } else {
+                    lyrics.plain_text
+                }
+            },
+            move |text| Message::LyricsLoaded {
+                track_id: track_id.clone(),
+                text,
+            },
         )
     }
 

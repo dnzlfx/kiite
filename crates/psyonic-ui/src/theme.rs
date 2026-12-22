@@ -7,11 +7,11 @@ use iced::{Background, Border, Color, Shadow, Theme, Vector};
 /// Built-in Psysonic color palettes ported directly from `Psysonic/psysonic`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PsyonicTheme {
-    /// Default Psysonic dark palette (`rebelot/kanagawa.nvim`).
+    /// Default Psysonic dark palette matching the reference screenshots (`Catppuccin Mocha`).
     #[default]
-    KanagawaWave,
-    /// Catppuccin Mocha dark palette.
     CatppuccinMocha,
+    /// `rebelot/kanagawa.nvim` dark palette.
+    KanagawaWave,
     /// Catppuccin Latte light palette.
     CatppuccinLatte,
 }
@@ -21,8 +21,8 @@ impl PsyonicTheme {
     #[must_use]
     pub const fn all() -> [Self; 3] {
         [
-            Self::KanagawaWave,
             Self::CatppuccinMocha,
+            Self::KanagawaWave,
             Self::CatppuccinLatte,
         ]
     }
@@ -64,19 +64,19 @@ impl PsyonicTheme {
             Self::CatppuccinMocha => Palette {
                 bg_app: hex(0x1E_1E_2E),
                 bg_sidebar: hex(0x18_18_25),
-                bg_card: hex(0x31_32_44),
-                bg_hover: hex(0x45_47_5A),
+                bg_card: hex(0x26_26_37),
+                bg_hover: hex(0x31_32_44),
                 bg_player: hex(0x11_11_1B),
-                bg_deep: hex(0x11_11_1B),
+                bg_deep: hex(0x14_14_20),
                 accent: hex(0xCB_A6_F7),
-                accent_dim: rgba(0xCB, 0xA6, 0xF7, 0.15),
+                accent_dim: rgba(0xCB, 0xA6, 0xF7, 0.16),
                 accent_2: hex(0x89_B4_FA),
                 text_primary: hex(0xCD_D6_F4),
                 text_secondary: hex(0xBA_C2_DE),
-                text_muted: hex(0xA6_AD_C8),
+                text_muted: hex(0x93_99_B2),
                 text_on_accent: hex(0x11_11_1B),
-                border: hex(0x45_47_5A),
-                border_subtle: hex(0x31_32_44),
+                border: hex(0x31_32_44),
+                border_subtle: hex(0x24_24_34),
                 positive: hex(0xA6_E3_A1),
                 warning: hex(0xF9_E2_AF),
                 danger: hex(0xF3_8B_A8),
@@ -528,6 +528,52 @@ pub fn track_row_button(
             border: Border {
                 radius: 8.0.into(),
                 ..Border::default()
+            },
+            ..button::Style::default()
+        }
+    }
+}
+
+/// Rounded pill search input matching Psysonic's topbar search bar.
+pub fn pill_search_input_style(
+    p: Palette,
+) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    move |_theme, status| {
+        let focused = matches!(status, text_input::Status::Focused { .. });
+        text_input::Style {
+            background: Background::Color(p.bg_card),
+            border: Border {
+                color: if focused { p.accent } else { p.border_subtle },
+                width: 1.0,
+                radius: 999.0.into(),
+            },
+            icon: p.text_muted,
+            placeholder: p.text_muted,
+            value: p.text_primary,
+            selection: p.accent_dim,
+        }
+    }
+}
+
+/// Compact hoverable rail card button (no heavy border at rest, matches `screenshot1.png`).
+pub fn album_rail_card_button(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: if hovered {
+                Some(Background::Color(p.bg_hover))
+            } else {
+                None
+            },
+            text_color: p.text_primary,
+            border: Border {
+                color: if hovered {
+                    p.border
+                } else {
+                    Color::TRANSPARENT
+                },
+                width: 1.0,
+                radius: 12.0.into(),
             },
             ..button::Style::default()
         }

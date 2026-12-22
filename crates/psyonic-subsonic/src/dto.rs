@@ -4,9 +4,16 @@ use psyonic_core::{
     Album, AlbumId, Artist, ArtistId, CoverArtId, Playlist, PlaylistId, SearchResults,
     ServerCapabilities, Track, TrackId,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::error::SubsonicError;
+
+/// A music library folder returned by `getMusicFolders.view`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MusicFolder {
+    pub id: String,
+    pub name: String,
+}
 
 /// A single timestamped lyric line returned by `OpenSubsonic` `getLyricsBySongId`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,6 +153,56 @@ impl ExtensionsPayload {
                 _ => {}
             }
         }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MusicFoldersPayload {
+    #[serde(default)]
+    pub music_folders: Option<MusicFoldersContainer>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MusicFoldersContainer {
+    #[serde(default)]
+    pub music_folder: Vec<MusicFolderDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct MusicFolderDto {
+    #[serde(deserialize_with = "deserialize_string_or_int")]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+impl MusicFolderDto {
+    pub fn into_domain(self) -> MusicFolder {
+        MusicFolder {
+            id: self.id,
+            name: self.name,
+        }
+    }
+}
+
+fn deserialize_string_or_int<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum StringOrInt {
+        Str(String),
+        Int(i64),
+        Uint(u64),
+    }
+
+    match StringOrInt::deserialize(deserializer)? {
+        StringOrInt::Str(s) => Ok(s),
+        StringOrInt::Int(n) => Ok(n.to_string()),
+        StringOrInt::Uint(n) => Ok(n.to_string()),
     }
 }
 
@@ -687,6 +744,38 @@ mod tests {
         assert_eq!(lyrics.lines.len(), 2);
         assert_eq!(lyrics.lines[1].start_ms, 4500);
         assert_eq!(lyrics.plain_text, None);
+        Ok(())
+    }
+
+    #[test]
+    fn parses_music_folders_with_int_or_string_ids() -> Result<(), SubsonicError> {
+        let json = br#"{
+            "subsonic-response": {
+                "status": "ok",
+                "version": "1.16.1",
+                "musicFolders": {
+                    "musicFolder": [
+                        { "id": 1, "name": "Music" },
+                        { "id": "2", "name": "Lossless" }
+                    ]
+                }
+            }
+        }"#;
+        let (_, payload) = parse_envelope::<MusicFoldersPayload>(json)?;
+        let folders: Vec<MusicFolder> = payload
+            .and_then(|p| p.music_folders)
+            .map(|c| {
+                c.music_folder
+                    .into_iter()
+                    .map(MusicFolderDto::into_domain)
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(folders.len(), 2);
+        assert_eq!(folders[0].id, "1");
+        assert_eq!(folders[0].name, "Music");
+        assert_eq!(folders[1].id, "2");
+        assert_eq!(folders[1].name, "Lossless");
         Ok(())
     }
 }

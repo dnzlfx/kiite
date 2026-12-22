@@ -16,18 +16,35 @@ use crate::theme::PsyonicTheme;
 /// Maximum number of decoded cover art textures retained in UI memory.
 pub const MAX_COVER_TEXTURES: usize = 128;
 
-/// Top-level routes matching Psysonic's desktop shell.
+/// Top-level routes matching `Psysonic/psysonic`'s desktop sidebar.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum NavSection {
     #[default]
-    Home,
-    Albums,
+    Mainstage,
+    NewReleases,
+    AllAlbums,
     AlbumDetail(AlbumId),
+    Tracks,
+    RandomMix,
     Artists,
     ArtistDetail(ArtistId),
+    Genres,
+    Favorites,
     Playlists,
+    MostPlayed,
+    NowPlaying,
+    Statistics,
     Search,
     Settings,
+}
+
+/// Active tab inside the right-hand queue drawer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QueueTab {
+    #[default]
+    Queue,
+    Lyrics,
+    Info,
 }
 
 /// Non-persistent server setup form state. Password is cleared immediately upon submission and
@@ -66,8 +83,11 @@ pub enum UiEffect {
     SelectArtist(ArtistId),
     SelectAlbum(AlbumId),
     SelectPlaylist(PlaylistId),
+    PlayAlbumById(AlbumId),
+    EnqueueAlbumById(AlbumId),
     SearchLibrary(String),
     PlayTrackNow(Track),
+    LoadLyrics(TrackId),
     DispatchPlayerCommand(PlayerCommand),
     ScrobbleCompleted(TrackId),
     LoadCoverArt(CoverArtId),
@@ -81,9 +101,18 @@ pub enum Message {
     NavigateBack,
     NavigateForward,
     ToggleQueuePanel,
+    SelectQueueTab(QueueTab),
     SelectTheme(PsyonicTheme),
     OpenArtistDetail(ArtistId),
     OpenAlbumDetail(AlbumId),
+
+    // Mainstage hero carousel
+    HeroPrev,
+    HeroNext,
+    HeroSelect(usize),
+    PlayHeroAlbum,
+    EnqueueHeroAlbum,
+    PlayRandomMix,
 
     // Server setup
     ServerNameChanged(String),
@@ -123,12 +152,22 @@ pub enum Message {
     SyncUpdated(SyncProgress),
     ArtistsLoaded(Vec<Artist>),
     AllAlbumsLoaded(Vec<Album>),
+    RecentAlbumsLoaded(Vec<Album>),
+    DiscoverAlbumsLoaded(Vec<Album>),
+    AllTracksLoaded(Vec<Track>),
     AlbumsLoaded(Vec<Album>),
     AlbumTracksLoaded(Vec<Track>),
     PlaylistsLoaded(Vec<Playlist>),
     PlaylistTracksLoaded(Vec<Track>),
     SearchCompleted(SearchResults),
-    CoverArtLoaded { id: CoverArtId, bytes: Vec<u8> },
+    CoverArtLoaded {
+        id: CoverArtId,
+        bytes: Vec<u8>,
+    },
+    LyricsLoaded {
+        track_id: TrackId,
+        text: Option<String>,
+    },
     PlayerEventReceived(PlayerEvent),
     Tick,
     BannerError(Option<String>),
@@ -141,15 +180,20 @@ pub struct AppState {
     pub back_stack: Vec<NavSection>,
     pub forward_stack: Vec<NavSection>,
     pub queue_panel_open: bool,
+    pub queue_tab: QueueTab,
+    pub hero_index: usize,
     pub connection: ConnectionStatus,
     pub server_form: ServerForm,
     pub sync_progress: SyncProgress,
     pub artists: Vec<Artist>,
     pub selected_artist: Option<ArtistId>,
     pub all_albums: Vec<Album>,
+    pub recent_albums: Vec<Album>,
+    pub discover_albums: Vec<Album>,
     pub albums: Vec<Album>,
     pub selected_album: Option<AlbumId>,
     pub album_tracks: Vec<Track>,
+    pub all_tracks: Vec<Track>,
     pub playlists: Vec<Playlist>,
     pub selected_playlist: Option<PlaylistId>,
     pub playlist_tracks: Vec<Track>,
@@ -158,6 +202,7 @@ pub struct AppState {
     pub queue: PlayQueue,
     pub playback_state: PlaybackState,
     pub active_track_id: Option<TrackId>,
+    pub active_lyrics: Option<String>,
     user_stopped: bool,
     pub position_ms: u64,
     pub duration_ms: u64,
@@ -175,24 +220,29 @@ impl Default for AppState {
 }
 
 impl AppState {
-    /// Creates an initialized empty [`AppState`] using the default Kanagawa Wave theme.
+    /// Creates an initialized empty [`AppState`] using the default Catppuccin Mocha theme.
     #[must_use]
     pub fn new() -> Self {
         Self {
             theme: PsyonicTheme::default(),
-            section: NavSection::Home,
+            section: NavSection::Mainstage,
             back_stack: Vec::new(),
             forward_stack: Vec::new(),
             queue_panel_open: true,
+            queue_tab: QueueTab::Queue,
+            hero_index: 0,
             connection: ConnectionStatus::Disconnected,
             server_form: ServerForm::default(),
             sync_progress: SyncProgress::default(),
             artists: Vec::new(),
             selected_artist: None,
             all_albums: Vec::new(),
+            recent_albums: Vec::new(),
+            discover_albums: Vec::new(),
             albums: Vec::new(),
             selected_album: None,
             album_tracks: Vec::new(),
+            all_tracks: Vec::new(),
             playlists: Vec::new(),
             selected_playlist: None,
             playlist_tracks: Vec::new(),
@@ -201,6 +251,7 @@ impl AppState {
             queue: PlayQueue::new(),
             playback_state: PlaybackState::Stopped,
             active_track_id: None,
+            active_lyrics: None,
             user_stopped: false,
             position_ms: 0,
             duration_ms: 0,
@@ -219,6 +270,36 @@ impl AppState {
             && self.artists.is_empty()
             && self.all_albums.is_empty()
             && self.section != NavSection::Settings
+    }
+
+    /// Returns the featured albums shown in the Mainstage hero carousel (up to 6).
+    #[must_use]
+    pub fn hero_albums(&self) -> &[Album] {
+        let source = if self.recent_albums.is_empty() {
+            &self.all_albums
+        } else {
+            &self.recent_albums
+        };
+        let end = source.len().min(6);
+        &source[..end]
+    }
+
+    /// Returns the currently displayed hero album, if any.
+    #[must_use]
+    pub fn active_hero_album(&self) -> Option<&Album> {
+        let list = self.hero_albums();
+        if list.is_empty() {
+            None
+        } else {
+            list.get(self.hero_index % list.len())
+        }
+    }
+
+    /// Looks up full metadata for the currently playing track.
+    #[must_use]
+    pub fn active_track(&self) -> Option<&Track> {
+        let id = self.active_track_id.as_ref()?;
+        self.find_track(id)
     }
 
     /// Pure deterministic reducer mapping a [`Message`] into state updates and [`UiEffect`]s.
@@ -247,6 +328,9 @@ impl AppState {
             Message::ToggleQueuePanel => {
                 self.queue_panel_open = !self.queue_panel_open;
             }
+            Message::SelectQueueTab(tab) => {
+                self.queue_tab = tab;
+            }
             Message::SelectTheme(theme) => {
                 self.theme = theme;
             }
@@ -259,6 +343,42 @@ impl AppState {
                 self.selected_album = Some(id.clone());
                 self.navigate_to(NavSection::AlbumDetail(id.clone()));
                 effects.push(UiEffect::SelectAlbum(id));
+            }
+            Message::HeroPrev => {
+                let len = self.hero_albums().len();
+                if len > 0 {
+                    self.hero_index = (self.hero_index + len - 1) % len;
+                }
+            }
+            Message::HeroNext => {
+                let len = self.hero_albums().len();
+                if len > 0 {
+                    self.hero_index = (self.hero_index + 1) % len;
+                }
+            }
+            Message::HeroSelect(idx) => {
+                let len = self.hero_albums().len();
+                if len > 0 {
+                    self.hero_index = idx % len;
+                }
+            }
+            Message::PlayHeroAlbum => {
+                if let Some(id) = self.active_hero_album().map(|a| a.id.clone()) {
+                    effects.push(UiEffect::PlayAlbumById(id));
+                }
+            }
+            Message::EnqueueHeroAlbum => {
+                if let Some(id) = self.active_hero_album().map(|a| a.id.clone()) {
+                    effects.push(UiEffect::EnqueueAlbumById(id));
+                }
+            }
+            Message::PlayRandomMix => {
+                if !self.all_tracks.is_empty() {
+                    let mut mixed = self.all_tracks.clone();
+                    mixed.reverse();
+                    let take = mixed.len().min(30);
+                    self.start_queue_with(&mixed[..take], &mut effects);
+                }
             }
             Message::ServerNameChanged(val) => self.server_form.name = val,
             Message::ServerUrlChanged(val) => self.server_form.base_url = val,
@@ -341,6 +461,7 @@ impl AppState {
             Message::ClearQueue => {
                 self.queue.clear();
                 self.active_track_id = None;
+                self.active_lyrics = None;
                 self.user_stopped = true;
                 self.position_ms = 0;
                 self.duration_ms = 0;
@@ -411,6 +532,20 @@ impl AppState {
             Message::AllAlbumsLoaded(albums) => {
                 self.queue_cover_loads(&albums, 48, &mut effects);
                 self.all_albums = albums;
+                self.hero_index = 0;
+            }
+            Message::RecentAlbumsLoaded(albums) => {
+                self.queue_cover_loads(&albums, 24, &mut effects);
+                self.recent_albums = albums;
+                self.hero_index = 0;
+            }
+            Message::DiscoverAlbumsLoaded(albums) => {
+                self.queue_cover_loads(&albums, 24, &mut effects);
+                self.discover_albums = albums;
+            }
+            Message::AllTracksLoaded(tracks) => {
+                self.cache_tracks(&tracks);
+                self.all_tracks = tracks;
             }
             Message::AlbumsLoaded(albums) => {
                 self.queue_cover_loads(&albums, 40, &mut effects);
@@ -435,6 +570,11 @@ impl AppState {
             Message::CoverArtLoaded { id, bytes } => {
                 self.insert_cover_art(id, ImageHandle::from_bytes(bytes));
             }
+            Message::LyricsLoaded { track_id, text } => {
+                if self.active_track_id.as_ref() == Some(&track_id) {
+                    self.active_lyrics = text;
+                }
+            }
             Message::PlayerEventReceived(event) => self.apply_player_event(event, &mut effects),
             Message::Tick => {}
             Message::BannerError(err) => {
@@ -455,7 +595,15 @@ impl AppState {
 
     fn effects_for_section(&self, section: &NavSection, effects: &mut Vec<UiEffect>) {
         match section {
-            NavSection::Home | NavSection::Albums if self.all_albums.is_empty() => {
+            NavSection::Mainstage
+            | NavSection::NewReleases
+            | NavSection::AllAlbums
+            | NavSection::Genres
+            | NavSection::Favorites
+            | NavSection::MostPlayed
+            | NavSection::Statistics
+                if self.all_albums.is_empty() =>
+            {
                 effects.push(UiEffect::LoadAllAlbums);
             }
             NavSection::Playlists if self.playlists.is_empty() => {
@@ -473,6 +621,7 @@ impl AppState {
         let items: Vec<QueueItem> = tracks.iter().map(QueueItem::from_track).collect();
         self.queue.replace(items, Some(0));
         self.active_track_id = Some(first.id.clone());
+        self.active_lyrics = None;
         self.user_stopped = false;
         self.duration_ms = first.duration_ms;
         self.position_ms = 0;
@@ -481,6 +630,7 @@ impl AppState {
         {
             effects.push(UiEffect::LoadCoverArt(cid.clone()));
         }
+        effects.push(UiEffect::LoadLyrics(first.id.clone()));
         effects.push(UiEffect::PlayTrackNow(first));
     }
 
@@ -491,6 +641,7 @@ impl AppState {
         } else {
             self.user_stopped = true;
             self.active_track_id = None;
+            self.active_lyrics = None;
             effects.push(UiEffect::DispatchPlayerCommand(PlayerCommand::Stop));
         }
     }
@@ -498,6 +649,7 @@ impl AppState {
     fn play_cached_track(&mut self, tid: &TrackId, effects: &mut Vec<UiEffect>) {
         if let Some(track) = self.find_track(tid).cloned() {
             self.active_track_id = Some(track.id.clone());
+            self.active_lyrics = None;
             self.user_stopped = false;
             self.duration_ms = track.duration_ms;
             self.position_ms = 0;
@@ -506,6 +658,7 @@ impl AppState {
             {
                 effects.push(UiEffect::LoadCoverArt(cid.clone()));
             }
+            effects.push(UiEffect::LoadLyrics(track.id.clone()));
             effects.push(UiEffect::PlayTrackNow(track));
         }
     }
@@ -558,6 +711,7 @@ impl AppState {
             .get(id)
             .or_else(|| self.album_tracks.iter().find(|t| &t.id == id))
             .or_else(|| self.playlist_tracks.iter().find(|t| &t.id == id))
+            .or_else(|| self.all_tracks.iter().find(|t| &t.id == id))
             .or_else(|| self.search_results.tracks.iter().find(|t| &t.id == id))
     }
 
@@ -643,15 +797,15 @@ mod tests {
     #[test]
     fn navigation_history_theme_and_queue_drawer() {
         let mut state = AppState::new();
-        assert_eq!(state.theme, PsyonicTheme::KanagawaWave);
-
-        state.reduce(Message::SelectTheme(PsyonicTheme::CatppuccinMocha));
         assert_eq!(state.theme, PsyonicTheme::CatppuccinMocha);
+
+        state.reduce(Message::SelectTheme(PsyonicTheme::KanagawaWave));
+        assert_eq!(state.theme, PsyonicTheme::KanagawaWave);
 
         state.reduce(Message::ToggleQueuePanel);
         assert!(!state.queue_panel_open);
 
-        state.reduce(Message::SelectSection(NavSection::Albums));
+        state.reduce(Message::SelectSection(NavSection::AllAlbums));
         state.reduce(Message::OpenAlbumDetail(AlbumId::new("alb-1")));
         assert_eq!(
             state.section,
@@ -659,7 +813,7 @@ mod tests {
         );
 
         state.reduce(Message::NavigateBack);
-        assert_eq!(state.section, NavSection::Albums);
+        assert_eq!(state.section, NavSection::AllAlbums);
         state.reduce(Message::NavigateForward);
         assert_eq!(
             state.section,
