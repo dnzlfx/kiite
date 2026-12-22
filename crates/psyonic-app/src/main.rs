@@ -5,7 +5,7 @@ mod runtime;
 
 use std::time::Duration;
 
-use iced::{Element, Size, Subscription, Task, Theme, time, window};
+use iced::{Element, Size, Subscription, Task, time, window};
 use psyonic_core::PlaybackState;
 use psyonic_ui::{AppState, Message, view};
 
@@ -85,9 +85,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         PsyonicApp::view,
     )
     .title("Psyonic")
-    .theme(Theme::Dark)
+    .theme(|app: &PsyonicApp| app.state.theme.iced_theme())
     .window(window::Settings {
-        size: Size::new(1200.0, 760.0),
+        size: Size::new(1320.0, 820.0),
         ..window::Settings::default()
     })
     .subscription(PsyonicApp::subscription)

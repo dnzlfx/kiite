@@ -7,8 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use iced::Task;
 use psyonic_audio::{AudioEngine, MediaInput, PlaybackEngine, StreamMediaSource};
 use psyonic_core::{
-    AlbumId, ArtistId, ConnectionStatus, CoverArtId, PlayerCommand, PlayerEvent, ServerId,
-    ServerProfile, SyncPhase, SyncProgress, Track,
+    AlbumId, ArtistId, ConnectionStatus, CoverArtId, PlayerCommand, PlayerEvent, PlaylistId,
+    ServerId, ServerProfile, SyncPhase, SyncProgress, Track, TrackId,
 };
 use psyonic_desktop::{
     CredentialStore, DesktopBridge, MprisStateBridge, NowPlayingMetadata, OsKeyringStore,
@@ -23,6 +23,7 @@ use crate::paths::AppPaths;
 const DEFAULT_COVER_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
 const DEFAULT_SERVER_ID: &str = "primary";
 const SYNC_PAGE_SIZE: u32 = 500;
+const SYNC_ALBUM_CONCURRENCY: usize = 8;
 
 /// Orchestrates `subsonic`, `storage`, `audio`, and `desktop` crates on behalf of `psyonic-ui`.
 #[derive(Clone)]
@@ -114,12 +115,22 @@ impl AppRuntime {
                     *guard = Some(profile.clone());
                 }
                 let cached_artists = rt.store.list_artists(&profile.id).unwrap_or_default();
+                let cached_albums = rt.store.list_albums(&profile.id, None).unwrap_or_default();
+                let cached_playlists = rt.store.list_playlists(&profile.id).unwrap_or_default();
                 let mut msgs = vec![
                     Message::ProfileLoaded(profile.clone()),
                     Message::ArtistsLoaded(cached_artists),
+                    Message::AllAlbumsLoaded(cached_albums),
+                    Message::PlaylistsLoaded(cached_playlists),
                 ];
 
-                match rt.credentials.load_password(&profile.id, &profile.username) {
+                let load_creds = Arc::clone(&rt.credentials);
+                let load_sid = profile.id.clone();
+                let load_user = profile.username.clone();
+                let load_res =
+                    run_off_runtime(move || load_creds.load_password(&load_sid, &load_user)).await;
+
+                match load_res {
                     Ok(Some(secret)) => {
                         match Credentials::new(&profile.username, secret.expose_secret())
                             .and_then(|c| SubsonicHttpClient::new(profile.clone(), c))
@@ -173,11 +184,15 @@ impl AppRuntime {
                 password,
             } => self.connect_and_save(name, base_url, username, password),
             UiEffect::TriggerSync => self.sync_library(),
+            UiEffect::LoadAllAlbums => self.load_all_albums(),
+            UiEffect::LoadPlaylists => self.load_playlists(),
             UiEffect::SelectArtist(artist_id) => self.load_albums(artist_id),
             UiEffect::SelectAlbum(album_id) => self.load_album_tracks(album_id),
+            UiEffect::SelectPlaylist(playlist_id) => self.load_playlist_tracks(playlist_id),
             UiEffect::SearchLibrary(query) => self.search_library(query),
             UiEffect::PlayTrackNow(track) => self.play_track(track),
             UiEffect::DispatchPlayerCommand(cmd) => self.dispatch_player_command(cmd),
+            UiEffect::ScrobbleCompleted(track_id) => self.scrobble_completed(track_id),
             UiEffect::LoadCoverArt(cover_id) => self.load_cover_art(cover_id),
         }
     }
@@ -297,10 +312,16 @@ impl AppRuntime {
                     ];
                 }
 
-                if let Err(err) =
-                    rt.credentials
-                        .store_password(&profile.id, &profile.username, &secret)
-                {
+                let store_creds = Arc::clone(&rt.credentials);
+                let store_sid = profile.id.clone();
+                let store_user = profile.username.clone();
+                let store_secret = secret.clone();
+                let store_res = run_off_runtime(move || {
+                    store_creds.store_password(&store_sid, &store_user, &store_secret)
+                })
+                .await;
+
+                if let Err(err) = store_res {
                     return vec![
                         Message::ConnectionUpdated(ConnectionStatus::Disconnected),
                         Message::BannerError(Some(format!(
@@ -384,9 +405,26 @@ impl AppRuntime {
                 }
 
                 let mut tracks = Vec::new();
-                for album in &albums {
-                    if let Ok((_, album_tracks)) = client.get_album(&album.id).await {
-                        tracks.extend(album_tracks);
+                for chunk in albums.chunks(SYNC_ALBUM_CONCURRENCY) {
+                    let mut join_set = tokio::task::JoinSet::new();
+                    for album in chunk {
+                        let c = client.clone();
+                        let aid = album.id.clone();
+                        join_set.spawn(async move { c.get_album(&aid).await });
+                    }
+                    while let Some(res) = join_set.join_next().await {
+                        if let Ok(Ok((_, album_tracks))) = res {
+                            tracks.extend(album_tracks);
+                        }
+                    }
+                }
+
+                let playlists = client.get_playlists().await.unwrap_or_default();
+                for pl in &playlists {
+                    if let Ok((_, pl_tracks)) = client.get_playlist(&pl.id).await {
+                        let track_ids: Vec<TrackId> =
+                            pl_tracks.iter().map(|t| t.id.clone()).collect();
+                        let _ = rt.store.upsert_playlist(&server_id, pl, &track_ids);
                     }
                 }
 
@@ -397,6 +435,8 @@ impl AppRuntime {
                 {
                     Ok(snap) => vec![
                         Message::ArtistsLoaded(artists),
+                        Message::AllAlbumsLoaded(albums),
+                        Message::PlaylistsLoaded(playlists),
                         Message::SyncUpdated(SyncProgress {
                             phase: SyncPhase::Completed,
                             processed: snap.track_count,
@@ -416,6 +456,63 @@ impl AppRuntime {
             |msgs| msgs,
         )
         .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn load_all_albums(&self) -> Task<Message> {
+        let store = Arc::clone(&self.store);
+        let server_id = self.active_server_id();
+        Task::perform(
+            async move {
+                let Some(sid) = server_id else {
+                    return Vec::new();
+                };
+                store.list_albums(&sid, None).unwrap_or_default()
+            },
+            Message::AllAlbumsLoaded,
+        )
+    }
+
+    fn load_playlists(&self) -> Task<Message> {
+        let store = Arc::clone(&self.store);
+        let server_id = self.active_server_id();
+        Task::perform(
+            async move {
+                let Some(sid) = server_id else {
+                    return Vec::new();
+                };
+                store.list_playlists(&sid).unwrap_or_default()
+            },
+            Message::PlaylistsLoaded,
+        )
+    }
+
+    fn load_playlist_tracks(&self, playlist_id: PlaylistId) -> Task<Message> {
+        let store = Arc::clone(&self.store);
+        let server_id = self.active_server_id();
+        Task::perform(
+            async move {
+                let Some(sid) = server_id else {
+                    return Vec::new();
+                };
+                store
+                    .list_playlist_tracks(&sid, &playlist_id)
+                    .unwrap_or_default()
+            },
+            Message::PlaylistTracksLoaded,
+        )
+    }
+
+    fn scrobble_completed(&self, track_id: TrackId) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                if let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) {
+                    let now_ms = u64::try_from(now_unix_secs()).ok().map(|s| s * 1_000);
+                    let _ = client.scrobble(&track_id, true, now_ms).await;
+                }
+            },
+            |()| Message::Tick,
+        )
     }
 
     fn load_albums(&self, artist_id: ArtistId) -> Task<Message> {
@@ -576,6 +673,33 @@ impl AppRuntime {
             .ok()
             .and_then(|g| g.as_ref().map(|p| p.id.clone()))
     }
+}
+
+/// Runs a blocking closure on a plain OS thread outside any `Tokio` runtime context.
+///
+/// Required for `keyring` v4 (`zbus-secret-service-keyring-store`), which internally creates or
+/// drives its own synchronous runtime via `block_on` and panics if invoked on a `Tokio` worker.
+async fn run_off_runtime<T, F>(work: F) -> Result<T, psyonic_desktop::DesktopError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, psyonic_desktop::DesktopError> + Send + 'static,
+{
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name(String::from("psyonic-keyring"))
+        .spawn(move || {
+            let _ = tx.send(work());
+        })
+        .map_err(|err| {
+            psyonic_desktop::DesktopError::KeyringUnavailable(format!(
+                "failed to spawn keyring worker thread: {err}"
+            ))
+        })?;
+    rx.await.map_err(|_| {
+        psyonic_desktop::DesktopError::KeyringUnavailable(String::from(
+            "keyring worker thread terminated unexpectedly",
+        ))
+    })?
 }
 
 fn now_unix_secs() -> i64 {

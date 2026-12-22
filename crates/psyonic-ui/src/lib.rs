@@ -2,14 +2,16 @@
 //!
 //! Per accepted ADR-001 (`docs/adr/0001-gui-toolkit-and-target-platforms.md`), this crate uses
 //! `iced` (Elm/MVU) targeting Linux `Wayland`-first (+ `X11`) while staying portable to macOS and
-//! Windows.
+//! Windows. Visual design tokens and layout mirror `Psysonic/psysonic`.
 
 pub mod state;
+pub mod theme;
 pub mod view;
 
 use psyonic_core::PlaybackState;
 
 pub use state::{AppState, MAX_COVER_TEXTURES, Message, NavSection, ServerForm, UiEffect};
+pub use theme::{Palette, PsyonicTheme};
 pub use view::{MAX_VISIBLE_ROWS, format_duration_ms, view};
 
 /// Minimal UI shell boundary implemented by [`AppState`].

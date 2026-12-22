@@ -5,14 +5,9 @@
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 1429 nodes · 2565 edges · 122 communities (91 shown, 31 thin omitted)
+- 1429 nodes · 2565 edges · 123 communities (92 shown, 31 thin omitted)
 - Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 20 edges (avg confidence: 0.74)
 - Token cost: 0 input · 0 output
-
-## Graph Freshness
-- Built from commit: `df9c6e5e`
-- Run `git rev-parse HEAD` and compare to check if the graph is stale.
-- Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - common.sh
@@ -118,23 +113,24 @@
 - MprisSnapshot
 - MediaPlayer2Root
 - MprisStateBridge
-- HttpRangeReader<F>
-- PlaybackState
+- auth.rs
+- SubsonicError
 - AudioRenderer
 - .open_default
 - AppRuntime
-- mpris_linux.rs
-- auth.rs
+- HttpRangeReader<F>
+- ByteRange
 - SymphoniaDecoder
-- SubsonicError
+- .open_range_reader
 - MediaInput
 - Message
 - psyonic-audio/src/lib.rs
-- .open_range_reader
-- ByteRange
-- AppPaths
 - StreamMediaSource<R>
+- mpris_linux.rs
+- AppPaths
+- PlaybackState
 - .fmt
+- SubsonicClient
 - .new
 - MprisServerHandle
 
@@ -165,8 +161,8 @@
 ## Import Cycles
 - 2-file cycle: `crates/psyonic-ui/src/lib.rs -> crates/psyonic-ui/src/state.rs -> crates/psyonic-ui/src/lib.rs`
 - 2-file cycle: `crates/psyonic-subsonic/src/client.rs -> crates/psyonic-subsonic/src/range.rs -> crates/psyonic-subsonic/src/client.rs`
-- 2-file cycle: `crates/psyonic-storage/src/cache.rs -> crates/psyonic-storage/src/lib.rs -> crates/psyonic-storage/src/cache.rs`
 - 2-file cycle: `crates/psyonic-storage/src/lib.rs -> crates/psyonic-storage/src/store.rs -> crates/psyonic-storage/src/lib.rs`
+- 2-file cycle: `crates/psyonic-storage/src/cache.rs -> crates/psyonic-storage/src/lib.rs -> crates/psyonic-storage/src/cache.rs`
 - 2-file cycle: `crates/psyonic-desktop/src/lib.rs -> crates/psyonic-desktop/src/mpris_state.rs -> crates/psyonic-desktop/src/lib.rs`
 - 2-file cycle: `crates/psyonic-audio/src/engine.rs -> crates/psyonic-audio/src/lib.rs -> crates/psyonic-audio/src/engine.rs`
 - 3-file cycle: `crates/psyonic-ui/src/lib.rs -> crates/psyonic-ui/src/view.rs -> crates/psyonic-ui/src/state.rs -> crates/psyonic-ui/src/lib.rs`
@@ -174,7 +170,7 @@
 - 3-file cycle: `crates/psyonic-storage/src/cache.rs -> crates/psyonic-storage/src/store.rs -> crates/psyonic-storage/src/lib.rs -> crates/psyonic-storage/src/cache.rs`
 - 3-file cycle: `crates/psyonic-desktop/src/lib.rs -> crates/psyonic-desktop/src/mpris_linux.rs -> crates/psyonic-desktop/src/mpris_state.rs -> crates/psyonic-desktop/src/lib.rs`
 
-## Communities (122 total, 31 thin omitted)
+## Communities (123 total, 31 thin omitted)
 
 ### Community 0 - "common.sh"
 Cohesion: 0.09
@@ -433,8 +429,8 @@ Cohesion: 0.13
 Nodes (13): ADR-001: GUI Toolkit Selection and Target Platforms, Consequences & Guardrails for `psyonic-ui`, Context, Decision, Evaluation Matrix, Re-evaluation Triggers, 1. OpenSubsonic / Navidrome Authentication & Secret Hygiene, 2. HTTP Range Streaming & Seeking for Large Lossless Files (+5 more)
 
 ### Community 92 - "SubsonicHttpClient"
-Cohesion: 0.12
-Nodes (14): Client, AlbumId, ArtistId, CoverArtId, Option, PlaylistId, Result, Self (+6 more)
+Cohesion: 0.14
+Nodes (12): Client, AlbumId, ArtistId, CoverArtId, Option, PlaylistId, Result, Self (+4 more)
 
 ### Community 93 - "MediaPlayer2Player"
 Cohesion: 0.11
@@ -476,9 +472,13 @@ Nodes (3): MediaPlayer2Root, String, Vec
 Cohesion: 0.17
 Nodes (9): DesktopBridge, Send, bridge_applies_events_and_dispatches_commands(), MprisStateBridge, playback_and_loop_status_mappings_round_trip(), Arc, Result, RwLock (+1 more)
 
-### Community 103 - "HttpRangeReader<F>"
-Cohesion: 0.24
-Nodes (10): apply_signed_offset(), HttpRangeReader<F>, range_reader_seeks_without_fetching_offset_zero_and_caches(), ReqwestRangeFetcher, Handle, Read, Result, Seek (+2 more)
+### Community 103 - "auth.rs"
+Cohesion: 0.16
+Nodes (17): AuthParams, compute_token(), Credentials, debug_and_url_redaction_hide_secrets(), generate_salt(), generate_salt_is_32_lowercase_hex_and_distinct(), redact_url_for_log(), Box (+9 more)
+
+### Community 104 - "SubsonicError"
+Cohesion: 0.17
+Nodes (10): T, Url, Error, Option, Self, String, SubsonicError, ContentRange (+2 more)
 
 ### Community 105 - "AudioRenderer"
 Cohesion: 0.31
@@ -492,21 +492,21 @@ Nodes (6): CpalOutput, Arc, Consumer, Result, Self, Stream
 Cohesion: 0.14
 Nodes (17): AppRuntime, now_unix_secs(), AlbumId, Arc, ArtistId, CoverArtId, Mutex, Option (+9 more)
 
-### Community 108 - "mpris_linux.rs"
-Cohesion: 0.33
-Nodes (3): HashMap, ObjectPath, OwnedValue
+### Community 108 - "HttpRangeReader<F>"
+Cohesion: 0.24
+Nodes (10): apply_signed_offset(), HttpRangeReader<F>, range_reader_seeks_without_fetching_offset_zero_and_caches(), ReqwestRangeFetcher, Handle, Read, Result, Seek (+2 more)
 
-### Community 109 - "auth.rs"
-Cohesion: 0.16
-Nodes (17): AuthParams, compute_token(), Credentials, debug_and_url_redaction_hide_secrets(), generate_salt(), generate_salt_is_32_lowercase_hex_and_distinct(), redact_url_for_log(), Box (+9 more)
+### Community 109 - "ByteRange"
+Cohesion: 0.15
+Nodes (10): ByteRange, MockFetcher, RangeChunk, RangeFetcher, Arc, Mutex, Send, String (+2 more)
 
 ### Community 110 - "SymphoniaDecoder"
 Cohesion: 0.19
 Nodes (12): AudioBufferRef, copy_into_sample_buf(), Box, Option, SymphoniaDecoder, TrackFormatInfo, ActiveTrack, TrackId (+4 more)
 
-### Community 111 - "SubsonicError"
-Cohesion: 0.14
-Nodes (14): Error, Option, Self, String, SubsonicError, Send, Sync, SubsonicClient (+6 more)
+### Community 111 - ".open_range_reader"
+Cohesion: 0.23
+Nodes (8): Handle, HttpRangeReader, RangeStreamConfig, Default, Option, Self, VecDeque, F
 
 ### Community 112 - "MediaInput"
 Cohesion: 0.26
@@ -520,21 +520,21 @@ Nodes (13): Message, format_duration_ms(), header_bar(), library_view(), main_co
 Cohesion: 0.50
 Nodes (3): AudioEngine, Send, Decoder
 
-### Community 115 - ".open_range_reader"
-Cohesion: 0.23
-Nodes (8): Handle, HttpRangeReader, RangeStreamConfig, Default, Option, Self, VecDeque, F
+### Community 115 - "StreamMediaSource<R>"
+Cohesion: 0.25
+Nodes (5): Read, Result, Seek, SeekFrom, StreamMediaSource<R>
 
-### Community 116 - "ByteRange"
-Cohesion: 0.20
-Nodes (7): ByteRange, MockFetcher, RangeChunk, Arc, Mutex, String, Vec
+### Community 116 - "mpris_linux.rs"
+Cohesion: 0.33
+Nodes (3): HashMap, ObjectPath, OwnedValue
 
 ### Community 117 - "AppPaths"
 Cohesion: 0.29
 Nodes (8): AppPaths, derives_expected_subpaths(), resolve_app_paths(), Path, PathBuf, Result, Self, String
 
-### Community 118 - "StreamMediaSource<R>"
-Cohesion: 0.25
-Nodes (5): Read, Result, Seek, SeekFrom, StreamMediaSource<R>
+### Community 120 - "SubsonicClient"
+Cohesion: 0.50
+Nodes (3): Send, Sync, SubsonicClient
 
 ### Community 122 - "MprisServerHandle"
 Cohesion: 0.29
@@ -550,7 +550,7 @@ _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `AppRuntime` connect `AppRuntime` to `StorageError`, `main`, `MprisStateBridge`, `SubsonicHttpClient`, `.put`, `PlayQueue`, `MprisServerHandle`, `PlaybackEngine`, `DesktopError`?**
   _High betweenness centrality (0.158) - this node is a cross-community bridge._
-- **Why does `SubsonicHttpClient` connect `SubsonicHttpClient` to `StorageError`, `HttpRangeReader<F>`, `AppRuntime`, `auth.rs`, `SubsonicError`, `.open_range_reader`, `http_client.rs`?**
+- **Why does `SubsonicHttpClient` connect `SubsonicHttpClient` to `StorageError`, `auth.rs`, `SubsonicError`, `AppRuntime`, `HttpRangeReader<F>`, `.open_range_reader`, `SubsonicClient`, `http_client.rs`?**
   _High betweenness centrality (0.092) - this node is a cross-community bridge._
 - **Why does `PlaybackEngine` connect `PlaybackEngine` to `StorageError`, `SharedAudioState`, `AppRuntime`, `psyonic-audio/src/lib.rs`, `PlayQueue`?**
   _High betweenness centrality (0.079) - this node is a cross-community bridge._

@@ -1,16 +1,16 @@
 # Graph Report - Psyonic  (2026-12-22)
 
 ## Corpus Check
-- 144 files · ~106,011 words
+- 145 files · ~110,004 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 1466 nodes · 2565 edges · 128 communities (85 shown, 43 thin omitted)
-- Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 18 edges (avg confidence: 0.73)
+- 1503 nodes · 2859 edges · 115 communities (85 shown, 30 thin omitted)
+- Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 20 edges (avg confidence: 0.74)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `0a725f05`
+- Built from commit: `b5e46b3c`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -22,7 +22,7 @@
 - What You Must Do When Invoked
 - What You Must Do When Invoked
 - Agent Instructions
-- range.rs
+- ServerProfile
 - Execution Steps
 - speckit-plan/SKILL.md
 - Feature Specification: [FEATURE NAME]
@@ -53,7 +53,7 @@
 - graphify reference: query, path, explain
 - Psyonic
 - graphify reference: incremental update and cluster-only
-- main
+- headless_engine_plays_pauses_seeks_and_stops_at_eos
 - Psyonic Architect
 - [CHECKLIST TYPE] Checklist: [FEATURE NAME]
 - post-checkout
@@ -89,7 +89,7 @@
 - .claude/agents/rust-reviewer.md
 - .claude/CLAUDE.md
 - .claude/skills/graphify/references/extraction-spec.md
-- state.rs
+- Message
 - .opencode/agents/rust-reviewer.md
 - .opencode/skills/graphify/references/extraction-spec.md
 - opencode.json
@@ -115,72 +115,59 @@
 - StorageError
 - SharedAudioState
 - fts.rs
-- MprisStateBridge
+- MprisSnapshot
 - MediaPlayer2Root
-- RepeatMode
-- PlayerEvent
-- Box
+- MprisStateBridge
+- auth.rs
+- psyonic-subsonic/src/error.rs
 - AudioRenderer
 - .open_default
 - AppRuntime
-- Error
-- Path
-- PathBuf
-- Arc
+- HttpRangeReader<F>
+- ByteRange
+- range.rs
 - MediaInput
-- Message
-- psyonic-audio/src/lib.rs
-- Mutex
-- Receiver
-- AppPaths
-- RwLock
-- ServerForm
-- ServerId
-- Debug
+- mpris_linux.rs
+- PlaybackState
 - MprisServerHandle
-- Default
-- Formatter
-- HashMap
-- TrackId
-- VecDeque
 
 ## God Nodes (most connected - your core abstractions)
 1. `StorageError` - 62 edges
-2. `Message` - 42 edges
-3. `SubsonicError` - 42 edges
-4. `AppState` - 39 edges
-5. `SqliteLibraryStore` - 38 edges
-6. `SharedAudioState` - 37 edges
-7. `AppRuntime` - 33 edges
-8. `SubsonicHttpClient` - 32 edges
-9. `MediaPlayer2Player` - 28 edges
-10. `Track` - 24 edges
+2. `Message` - 62 edges
+3. `AppState` - 60 edges
+4. `Palette` - 45 edges
+5. `SubsonicError` - 42 edges
+6. `SqliteLibraryStore` - 39 edges
+7. `AppRuntime` - 37 edges
+8. `SharedAudioState` - 37 edges
+9. `Track` - 33 edges
+10. `SubsonicHttpClient` - 33 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `main()` --calls--> `resolve_app_paths()`  [INFERRED]
-  crates/psyonic-app/src/main.rs → crates/psyonic-app/src/paths.rs
 - `headless_engine_plays_pauses_seeks_and_stops_at_eos()` --calls--> `make_sine_wav()`  [INFERRED]
   crates/psyonic-audio/src/engine.rs → crates/psyonic-audio/src/decoder.rs
 - `mpris_volume_to_percent()` --calls--> `clamp_volume_percent()`  [INFERRED]
   crates/psyonic-desktop/src/mpris_state.rs → crates/psyonic-core/src/playback.rs
-- `PsyonicApp` --references--> `AppRuntime`  [EXTRACTED]
-  crates/psyonic-app/src/main.rs → crates/psyonic-app/src/runtime.rs
 - `PsyonicApp` --references--> `AppState`  [EXTRACTED]
   crates/psyonic-app/src/main.rs → crates/psyonic-ui/src/state.rs
+- `main()` --calls--> `resolve_app_paths()`  [INFERRED]
+  crates/psyonic-app/src/main.rs → crates/psyonic-app/src/paths.rs
+- `AppRuntime` --references--> `PlaybackEngine`  [EXTRACTED]
+  crates/psyonic-app/src/runtime.rs → crates/psyonic-audio/src/engine.rs
 
 ## Import Cycles
+- 2-file cycle: `crates/psyonic-ui/src/lib.rs -> crates/psyonic-ui/src/state.rs -> crates/psyonic-ui/src/lib.rs`
 - 2-file cycle: `crates/psyonic-subsonic/src/client.rs -> crates/psyonic-subsonic/src/range.rs -> crates/psyonic-subsonic/src/client.rs`
-- 2-file cycle: `crates/psyonic-storage/src/lib.rs -> crates/psyonic-storage/src/store.rs -> crates/psyonic-storage/src/lib.rs`
 - 2-file cycle: `crates/psyonic-storage/src/cache.rs -> crates/psyonic-storage/src/lib.rs -> crates/psyonic-storage/src/cache.rs`
+- 2-file cycle: `crates/psyonic-storage/src/lib.rs -> crates/psyonic-storage/src/store.rs -> crates/psyonic-storage/src/lib.rs`
 - 2-file cycle: `crates/psyonic-desktop/src/lib.rs -> crates/psyonic-desktop/src/mpris_state.rs -> crates/psyonic-desktop/src/lib.rs`
 - 2-file cycle: `crates/psyonic-audio/src/engine.rs -> crates/psyonic-audio/src/lib.rs -> crates/psyonic-audio/src/engine.rs`
-- 2-file cycle: `crates/psyonic-ui/src/lib.rs -> crates/psyonic-ui/src/state.rs -> crates/psyonic-ui/src/lib.rs`
+- 3-file cycle: `crates/psyonic-ui/src/lib.rs -> crates/psyonic-ui/src/view.rs -> crates/psyonic-ui/src/state.rs -> crates/psyonic-ui/src/lib.rs`
 - 3-file cycle: `crates/psyonic-subsonic/src/client.rs -> crates/psyonic-subsonic/src/lib.rs -> crates/psyonic-subsonic/src/range.rs -> crates/psyonic-subsonic/src/client.rs`
 - 3-file cycle: `crates/psyonic-storage/src/cache.rs -> crates/psyonic-storage/src/store.rs -> crates/psyonic-storage/src/lib.rs -> crates/psyonic-storage/src/cache.rs`
 - 3-file cycle: `crates/psyonic-desktop/src/lib.rs -> crates/psyonic-desktop/src/mpris_linux.rs -> crates/psyonic-desktop/src/mpris_state.rs -> crates/psyonic-desktop/src/lib.rs`
-- 3-file cycle: `crates/psyonic-ui/src/lib.rs -> crates/psyonic-ui/src/view.rs -> crates/psyonic-ui/src/state.rs -> crates/psyonic-ui/src/lib.rs`
 
-## Communities (128 total, 43 thin omitted)
+## Communities (115 total, 30 thin omitted)
 
 ### Community 0 - "common.sh"
 Cohesion: 0.09
@@ -210,9 +197,9 @@ Nodes (24): For /graphify add and --watch, For /graphify query, For the commit h
 Cohesion: 0.09
 Nodes (21): Agent Context Profiles, Agent Instructions, AI Toolchain & Subagents, Beads Issue Tracker, Beads Issue Tracker, graphify, Non-Interactive Shell Commands, Non-Negotiable Engineering Rules (+13 more)
 
-### Community 7 - "range.rs"
-Cohesion: 0.05
-Nodes (44): CoreError, Error, Formatter, Result, String, byte_range_formats_http_header_and_validates_bounds(), ByteRange, ConnectionStatus (+36 more)
+### Community 7 - "ServerProfile"
+Cohesion: 0.13
+Nodes (14): CoreError, Error, Formatter, Result, String, byte_range_formats_http_header_and_validates_bounds(), Into, Result (+6 more)
 
 ### Community 8 - "Execution Steps"
 Cohesion: 0.12
@@ -334,9 +321,9 @@ Nodes (5): AI Workflow, Development Commands, Goals, Psyonic, Workspace Crates
 Cohesion: 0.50
 Nodes (3): For --cluster-only, For --update (incremental re-extraction), graphify reference: incremental update and cluster-only
 
-### Community 38 - "main"
-Cohesion: 0.13
-Nodes (13): Box, main(), PsyonicApp, Element, Result, Self, String, Task (+5 more)
+### Community 38 - "headless_engine_plays_pauses_seeks_and_stops_at_eos"
+Cohesion: 0.39
+Nodes (5): headless_engine_plays_pauses_seeks_and_stops_at_eos(), Box, Error, Result, String
 
 ### Community 39 - "Psyonic Architect"
 Cohesion: 0.50
@@ -379,8 +366,8 @@ Cohesion: 0.13
 Nodes (23): cover_cache_prevents_traversal_and_evicts_lru(), CoverArtDiskCache, encode_hex_segment(), offline_audio_cache_tracks_presence_and_removes(), OfflineAudioCache, Box, CoverArtId, Error (+15 more)
 
 ### Community 49 - "SymphoniaDecoder"
-Cohesion: 0.12
-Nodes (25): AudioBufferRef, adapt_channels(), copy_into_sample_buf(), decodes_seeks_and_resamples_synthetic_wav(), f64_from_usize(), f64_to_f32(), f64_to_u64(), f64_to_usize() (+17 more)
+Cohesion: 0.11
+Nodes (26): AudioBufferRef, adapt_channels(), copy_into_sample_buf(), decodes_seeks_and_resamples_synthetic_wav(), f64_from_usize(), f64_to_f32(), f64_to_u64(), f64_to_usize() (+18 more)
 
 ### Community 50 - ".opencode/agents/audio-dsp-engineer.md"
 Cohesion: 0.50
@@ -408,27 +395,27 @@ Nodes (3): For --cluster-only, For --update (incremental re-extraction), graphif
 
 ### Community 59 - "PlaybackEngine"
 Cohesion: 0.11
-Nodes (22): ActiveTrack, decoder_loop(), EngineCommand, handle_worker_command(), headless_engine_plays_pauses_seeks_and_stops_at_eos(), PlaybackEngine, push_samples(), Arc (+14 more)
+Nodes (21): ActiveTrack, decoder_loop(), EngineCommand, handle_worker_command(), PlaybackEngine, push_samples(), Arc, JoinHandle (+13 more)
 
 ### Community 60 - "DesktopError"
 Cohesion: 0.13
 Nodes (27): DesktopError, String, account_key_validates_and_trims(), CredentialStore, in_memory_store_round_trips_and_deletes_idempotently(), InMemoryCredentialStore, keyring_account_key(), map_keyring_error() (+19 more)
 
-### Community 74 - "state.rs"
-Cohesion: 0.18
-Nodes (13): UiShell, cover_art_cache_is_bounded_to_max_textures(), NavSection, AlbumId, ArtistId, PlayerCommand, Self, Track (+5 more)
+### Community 74 - "Message"
+Cohesion: 0.06
+Nodes (91): Color, clamp_volume_percent(), ConnectionStatus, UiShell, AppState, Message, natural_eof_scrobbles_and_auto_advances_queue(), navigation_history_theme_and_queue_drawer() (+83 more)
 
 ### Community 77 - "opencode.json"
 Cohesion: 0.50
 Nodes (3): plugin, $schema, .opencode/plugins/graphify.js
 
 ### Community 88 - "PlayQueue"
-Cohesion: 0.13
-Nodes (11): PlayQueue, queue_item_from_track_copies_display_fields(), queue_next_and_previous_respect_repeat_modes(), queue_remove_adjusts_current_index(), queue_replace_enqueue_insert_next_and_clear(), QueueItem, CoverArtId, Option (+3 more)
+Cohesion: 0.12
+Nodes (14): PlayerCommand, PlayQueue, queue_item_from_track_copies_display_fields(), queue_next_and_previous_respect_repeat_modes(), queue_remove_adjusts_current_index(), queue_replace_enqueue_insert_next_and_clear(), QueueItem, RepeatMode (+6 more)
 
 ### Community 89 - "dto.rs"
-Cohesion: 0.07
-Nodes (56): Album, Artist, Playlist, AlbumId, ArtistId, CoverArtId, Option, PlaylistId (+48 more)
+Cohesion: 0.06
+Nodes (62): Album, Artist, Playlist, AlbumId, ArtistId, CoverArtId, Option, PlaylistId (+54 more)
 
 ### Community 90 - "User Scenarios & Testing *(mandatory)*"
 Cohesion: 0.07
@@ -439,12 +426,12 @@ Cohesion: 0.13
 Nodes (13): ADR-001: GUI Toolkit Selection and Target Platforms, Consequences & Guardrails for `psyonic-ui`, Context, Decision, Evaluation Matrix, Re-evaluation Triggers, 1. OpenSubsonic / Navidrome Authentication & Secret Hygiene, 2. HTTP Range Streaming & Seeking for Large Lossless Files (+5 more)
 
 ### Community 92 - "SubsonicError"
-Cohesion: 0.06
-Nodes (41): Client, AuthParams, compute_token(), Credentials, debug_and_url_redaction_hide_secrets(), generate_salt(), generate_salt_is_32_lowercase_hex_and_distinct(), redact_url_for_log() (+33 more)
+Cohesion: 0.15
+Nodes (13): Client, CoverArtId, Handle, Option, Self, String, T, TrackId (+5 more)
 
 ### Community 93 - "MediaPlayer2Player"
-Cohesion: 0.09
-Nodes (7): MediaPlayer2Player, HashMap, Result, apply_seek_offset_ms(), mpris_volume_to_percent(), ObjectPath, OwnedValue
+Cohesion: 0.11
+Nodes (4): MediaPlayer2Player, Result, apply_seek_offset_ms(), mpris_volume_to_percent()
 
 ### Community 94 - "http_client.rs"
 Cohesion: 0.23
@@ -460,31 +447,31 @@ Nodes (4): Contract: Workspace Crate Boundaries, Core Integration Contracts, Dep
 
 ### Community 97 - "StorageError"
 Cohesion: 0.09
-Nodes (54): ServerProfile, Error, String, StorageError, configure_and_migrate(), Connection, Result, bulk_insert_1000_tracks_and_search() (+46 more)
+Nodes (53): Error, String, StorageError, configure_and_migrate(), Connection, Result, bulk_insert_1000_tracks_and_search(), CoverCacheEntry (+45 more)
 
 ### Community 98 - "SharedAudioState"
 Cohesion: 0.07
-Nodes (7): AtomicBool, AtomicU32, AtomicU64, AtomicU8, Self, SharedAudioState, PlaybackState
+Nodes (6): AtomicBool, AtomicU32, AtomicU64, AtomicU8, Self, SharedAudioState
 
 ### Community 99 - "fts.rs"
 Cohesion: 0.25
 Nodes (3): build_fts5_prefix_query(), Option, String
 
-### Community 100 - "MprisStateBridge"
-Cohesion: 0.11
-Nodes (18): PlayerCommand, DesktopBridge, Send, bridge_applies_events_and_dispatches_commands(), MprisSnapshot, MprisStateBridge, NowPlayingMetadata, playback_and_loop_status_mappings_round_trip() (+10 more)
+### Community 100 - "MprisSnapshot"
+Cohesion: 0.13
+Nodes (10): MprisSnapshot, NowPlayingMetadata, parse_loop_status(), Default, Option, Self, String, TrackId (+2 more)
 
 ### Community 101 - "MediaPlayer2Root"
 Cohesion: 0.19
 Nodes (3): MediaPlayer2Root, String, Vec
 
-### Community 102 - "RepeatMode"
-Cohesion: 0.33
-Nodes (3): RepeatMode, parse_loop_status(), Option
+### Community 102 - "MprisStateBridge"
+Cohesion: 0.17
+Nodes (9): DesktopBridge, Send, bridge_applies_events_and_dispatches_commands(), MprisStateBridge, playback_and_loop_status_mappings_round_trip(), Arc, Result, RwLock (+1 more)
 
-### Community 103 - "PlayerEvent"
-Cohesion: 0.33
-Nodes (4): clamp_volume_percent(), PlayerEvent, String, TrackId
+### Community 103 - "auth.rs"
+Cohesion: 0.16
+Nodes (17): AuthParams, compute_token(), Credentials, debug_and_url_redaction_hide_secrets(), generate_salt(), generate_salt_is_32_lowercase_hex_and_distinct(), redact_url_for_log(), Box (+9 more)
 
 ### Community 105 - "AudioRenderer"
 Cohesion: 0.31
@@ -495,28 +482,28 @@ Cohesion: 0.24
 Nodes (6): CpalOutput, Arc, Consumer, Result, Self, Stream
 
 ### Community 107 - "AppRuntime"
-Cohesion: 0.09
-Nodes (28): Arc, CoverArtDiskCache, AppRuntime, now_unix_secs(), AlbumId, ArtistId, CoverArtId, Option (+20 more)
+Cohesion: 0.06
+Nodes (42): main(), PsyonicApp, Box, Element, Error, Result, Self, String (+34 more)
+
+### Community 108 - "HttpRangeReader<F>"
+Cohesion: 0.24
+Nodes (10): apply_signed_offset(), HttpRangeReader<F>, range_reader_seeks_without_fetching_offset_zero_and_caches(), ReqwestRangeFetcher, Handle, Read, Result, Seek (+2 more)
+
+### Community 109 - "ByteRange"
+Cohesion: 0.20
+Nodes (7): ByteRange, MockFetcher, RangeChunk, Arc, Mutex, String, Vec
+
+### Community 111 - "range.rs"
+Cohesion: 0.14
+Nodes (16): Send, Sync, SubsonicClient, ContentRange, HttpRangeReader, parse_content_range(), parse_content_range_valid_and_invalid(), RangeFetcher (+8 more)
 
 ### Community 112 - "MediaInput"
 Cohesion: 0.15
 Nodes (17): MediaInput, AsRef, Box, Option, Path, Read, Result, Seek (+9 more)
 
-### Community 113 - "Message"
-Cohesion: 0.14
-Nodes (29): Album, Artist, ConnectionStatus, AppState, Message, CoverArtId, Option, ServerProfile (+21 more)
-
-### Community 114 - "psyonic-audio/src/lib.rs"
-Cohesion: 0.50
-Nodes (3): AudioEngine, Send, Decoder
-
-### Community 117 - "AppPaths"
-Cohesion: 0.29
-Nodes (8): AppPaths, derives_expected_subpaths(), resolve_app_paths(), Result, Self, String, Path, PathBuf
-
-### Community 119 - "ServerForm"
+### Community 116 - "mpris_linux.rs"
 Cohesion: 0.33
-Nodes (5): Result, String, ServerForm, Debug, Formatter
+Nodes (3): HashMap, ObjectPath, OwnedValue
 
 ### Community 122 - "MprisServerHandle"
 Cohesion: 0.29
@@ -525,15 +512,17 @@ Nodes (3): MprisServerHandle, Connection, Self
 ## Knowledge Gaps
 - **396 isolated node(s):** `session-start.sh script`, `$schema`, `.opencode/plugins/graphify.js`, `common.sh script`, `EmptyPayload` (+391 more)
   These have ≤1 connection - possible missing edges or undocumented components.
-- **43 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **30 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Track` connect `dto.rs` to `PlayQueue`, `StorageError`, `MprisStateBridge`, `SubsonicError`?**
-  _High betweenness centrality (0.081) - this node is a cross-community bridge._
-- **Why does `AudioError` connect `SymphoniaDecoder` to `MediaInput`, `.open_default`, `PlaybackEngine`?**
-  _High betweenness centrality (0.080) - this node is a cross-community bridge._
+- **Why does `AppRuntime` connect `AppRuntime` to `StorageError`, `MprisStateBridge`, `ServerProfile`, `SubsonicError`, `.put`, `PlayQueue`, `MprisServerHandle`, `PlaybackEngine`, `DesktopError`?**
+  _High betweenness centrality (0.147) - this node is a cross-community bridge._
+- **Why does `SubsonicHttpClient` connect `SubsonicError` to `auth.rs`, `ServerProfile`, `AppRuntime`, `HttpRangeReader<F>`, `range.rs`, `dto.rs`, `http_client.rs`?**
+  _High betweenness centrality (0.084) - this node is a cross-community bridge._
+- **Why does `PlaybackEngine` connect `PlaybackEngine` to `StorageError`, `SharedAudioState`, `headless_engine_plays_pauses_seeks_and_stops_at_eos`, `AppRuntime`, `PlaybackState`?**
+  _High betweenness centrality (0.075) - this node is a cross-community bridge._
 - **What connects `session-start.sh script`, `$schema`, `.opencode/plugins/graphify.js` to the rest of the system?**
   _396 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `common.sh` be split into smaller, more focused modules?**
@@ -542,5 +531,3 @@ _Questions this graph is uniquely positioned to answer:_
   _Cohesion score 0.07407407407407407 - nodes in this community are weakly interconnected._
 - **Should `speckit-analyze/SKILL.md` be split into smaller, more focused modules?**
   _Cohesion score 0.07692307692307693 - nodes in this community are weakly interconnected._
-- **Should `What You Must Do When Invoked` be split into smaller, more focused modules?**
-  _Cohesion score 0.08 - nodes in this community are weakly interconnected._
