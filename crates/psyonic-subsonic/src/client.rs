@@ -14,10 +14,10 @@ use url::Url;
 use crate::SubsonicClient;
 use crate::auth::{AuthParams, Credentials};
 use crate::dto::{
-    AlbumList2Payload, AlbumListType, ArtistsPayload, EmptyPayload, ExtensionsPayload, Lyrics,
-    LyricsListPayload, MusicFolder, MusicFoldersPayload, PlaylistsPayload, RandomSongsPayload,
-    ScanStatus, ScanStatusPayload, Search3Payload, SingleAlbumPayload, SingleArtistPayload,
-    SinglePlaylistPayload, parse_envelope,
+    AlbumList2Payload, AlbumListType, ArtistsPayload, EmptyPayload, ExtensionsPayload,
+    LegacyLyricsPayload, Lyrics, LyricsListPayload, MusicFolder, MusicFoldersPayload,
+    PlaylistsPayload, RandomSongsPayload, ScanStatus, ScanStatusPayload, Search3Payload,
+    SingleAlbumPayload, SingleArtistPayload, SinglePlaylistPayload, parse_envelope,
 };
 use crate::error::SubsonicError;
 use crate::range::{
@@ -414,6 +414,130 @@ impl SubsonicHttpClient {
             .ok_or_else(|| SubsonicError::Decode(String::from("missing `playlist` field")))
     }
 
+    /// Creates a new playlist on the server (`createPlaylist.view`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsonicError`] on transport, API, or decode failure.
+    pub async fn create_playlist(
+        &self,
+        name: &str,
+        song_ids: &[TrackId],
+    ) -> Result<(Playlist, Vec<Track>), SubsonicError> {
+        let mut params: Vec<(&str, &str)> = vec![("name", name)];
+        for id in song_ids {
+            params.push(("songId", id.as_str()));
+        }
+        let (_, payload) = self
+            .get_json::<SinglePlaylistPayload>("createPlaylist.view", &params)
+            .await?;
+        payload
+            .and_then(|p| p.playlist)
+            .map(crate::dto::PlaylistDto::into_playlist_and_tracks)
+            .ok_or_else(|| SubsonicError::Decode(String::from("missing `playlist` field")))
+    }
+
+    /// Updates playlist metadata or membership on the server (`updatePlaylist.view`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsonicError`] on transport or API failure.
+    pub async fn update_playlist(
+        &self,
+        playlist_id: &PlaylistId,
+        name: Option<&str>,
+        comment: Option<&str>,
+        public: Option<bool>,
+        songs_to_add: &[TrackId],
+        song_indexes_to_remove: &[usize],
+    ) -> Result<(), SubsonicError> {
+        let remove_strs: Vec<String> = song_indexes_to_remove
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let mut params: Vec<(&str, &str)> = vec![("playlistId", playlist_id.as_str())];
+        if let Some(n) = name {
+            params.push(("name", n));
+        }
+        if let Some(c) = comment {
+            params.push(("comment", c));
+        }
+        if let Some(p) = public {
+            params.push(("public", if p { "true" } else { "false" }));
+        }
+        for id in songs_to_add {
+            params.push(("songIdToAdd", id.as_str()));
+        }
+        for idx in &remove_strs {
+            params.push(("songIndexToRemove", idx.as_str()));
+        }
+        self.get_json::<EmptyPayload>("updatePlaylist.view", &params)
+            .await?;
+        Ok(())
+    }
+
+    /// Deletes a playlist on the server (`deletePlaylist.view`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsonicError`] on transport or API failure.
+    pub async fn delete_playlist(&self, playlist_id: &PlaylistId) -> Result<(), SubsonicError> {
+        self.get_json::<EmptyPayload>("deletePlaylist.view", &[("id", playlist_id.as_str())])
+            .await?;
+        Ok(())
+    }
+
+    /// Stars a track, album, or artist (`star.view`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsonicError`] on transport or API failure.
+    pub async fn star(
+        &self,
+        track_id: Option<&TrackId>,
+        album_id: Option<&AlbumId>,
+        artist_id: Option<&ArtistId>,
+    ) -> Result<(), SubsonicError> {
+        self.toggle_star("star.view", track_id, album_id, artist_id)
+            .await
+    }
+
+    /// Unstars a track, album, or artist (`unstar.view`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsonicError`] on transport or API failure.
+    pub async fn unstar(
+        &self,
+        track_id: Option<&TrackId>,
+        album_id: Option<&AlbumId>,
+        artist_id: Option<&ArtistId>,
+    ) -> Result<(), SubsonicError> {
+        self.toggle_star("unstar.view", track_id, album_id, artist_id)
+            .await
+    }
+
+    async fn toggle_star(
+        &self,
+        endpoint: &str,
+        track_id: Option<&TrackId>,
+        album_id: Option<&AlbumId>,
+        artist_id: Option<&ArtistId>,
+    ) -> Result<(), SubsonicError> {
+        let mut params = Vec::new();
+        if let Some(id) = track_id {
+            params.push(("id", id.as_str()));
+        }
+        if let Some(id) = album_id {
+            params.push(("albumId", id.as_str()));
+        }
+        if let Some(id) = artist_id {
+            params.push(("artistId", id.as_str()));
+        }
+        self.get_json::<EmptyPayload>(endpoint, &params).await?;
+        Ok(())
+    }
+
     /// Executes a server-side search (`search3.view`).
     ///
     /// # Errors
@@ -494,6 +618,40 @@ impl SubsonicHttpClient {
                 .and_then(|p| p.lyrics_list)
                 .and_then(|l| l.structured_lyrics.into_iter().next())
                 .map(crate::dto::StructuredLyricsDto::into_domain)),
+            Err(SubsonicError::Api { code: 70, .. }) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Fetches synced/LRC or plain lyrics using `getLyricsBySongId.view` with fallback to legacy
+    /// `getLyrics.view`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsonicError`] on transport, auth, or decode failure.
+    pub async fn get_track_lyrics(
+        &self,
+        track_id: &TrackId,
+        artist: &str,
+        title: &str,
+    ) -> Result<Option<psyonic_core::TrackLyrics>, SubsonicError> {
+        if let Ok(Some(structured)) = self.get_lyrics(track_id).await {
+            let core = structured.into_core();
+            if core.synced || core.plain_text.is_some() {
+                return Ok(Some(core));
+            }
+        }
+        match self
+            .get_json::<LegacyLyricsPayload>(
+                "getLyrics.view",
+                &[("artist", artist), ("title", title)],
+            )
+            .await
+        {
+            Ok((_, payload)) => Ok(payload
+                .and_then(|p| p.lyrics)
+                .map(|l| psyonic_core::TrackLyrics::parse_lrc(&l.value))
+                .filter(|t| t.synced || t.plain_text.is_some())),
             Err(SubsonicError::Api { code: 70, .. }) => Ok(None),
             Err(err) => Err(err),
         }

@@ -15,6 +15,7 @@
 pub mod callback;
 pub mod decoder;
 pub mod engine;
+pub mod eq;
 pub mod error;
 pub mod output;
 pub mod shared;
@@ -25,6 +26,7 @@ use psyonic_core::{PlaybackState, PlayerCommand};
 pub use callback::AudioRenderer;
 pub use decoder::{SymphoniaDecoder, TrackFormatInfo};
 pub use engine::{DEFAULT_RING_BUFFER_MS, PlaybackEngine};
+pub use eq::{Biquad, EQ_BAND_FREQS_HZ, FiveBandEq};
 pub use error::AudioError;
 pub use output::CpalOutput;
 pub use shared::SharedAudioState;

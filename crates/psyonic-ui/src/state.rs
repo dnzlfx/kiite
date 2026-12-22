@@ -5,9 +5,10 @@ use std::fmt;
 
 use iced::widget::image::Handle as ImageHandle;
 use psyonic_core::{
-    Album, AlbumId, Artist, ArtistId, ConnectionStatus, CoverArtId, PlayQueue, PlaybackState,
-    PlayerCommand, PlayerEvent, Playlist, PlaylistId, QueueItem, RepeatMode, SearchResults,
-    ServerProfile, SyncPhase, SyncProgress, Track, TrackId, clamp_volume_percent,
+    Album, AlbumId, Artist, ArtistId, ConnectionStatus, CoverArtId, EqSettings, PlayQueue,
+    PlaybackState, PlayerCommand, PlayerEvent, Playlist, PlaylistId, QueueItem, RepeatMode,
+    SearchResults, ServerProfile, SyncPhase, SyncProgress, Track, TrackId, TrackLyrics,
+    clamp_band_db, clamp_volume_percent,
 };
 
 use crate::UiShell;
@@ -15,6 +16,104 @@ use crate::theme::PsyonicTheme;
 
 /// Maximum number of decoded cover art textures retained in UI memory.
 pub const MAX_COVER_TEXTURES: usize = 128;
+
+/// Display mode for the sidebar brand logo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BrandLogoMode {
+    #[default]
+    Wordmark,
+    Monogram,
+    IconOnly,
+    TextOnly,
+    CustomImage,
+    Hidden,
+}
+
+impl BrandLogoMode {
+    /// Returns all logo modes in selector order.
+    #[must_use]
+    pub const fn all() -> [Self; 6] {
+        [
+            Self::Wordmark,
+            Self::Monogram,
+            Self::IconOnly,
+            Self::TextOnly,
+            Self::CustomImage,
+            Self::Hidden,
+        ]
+    }
+
+    /// Stable persistence identifier.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Wordmark => "wordmark",
+            Self::Monogram => "monogram",
+            Self::IconOnly => "icon-only",
+            Self::TextOnly => "text-only",
+            Self::CustomImage => "custom-image",
+            Self::Hidden => "hidden",
+        }
+    }
+
+    /// Parses a persisted logo mode identifier.
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "wordmark" => Some(Self::Wordmark),
+            "monogram" => Some(Self::Monogram),
+            "icon-only" => Some(Self::IconOnly),
+            "text-only" => Some(Self::TextOnly),
+            "custom-image" => Some(Self::CustomImage),
+            "hidden" => Some(Self::Hidden),
+            _ => None,
+        }
+    }
+
+    /// Human-readable label shown in Settings.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Wordmark => "Wordmark",
+            Self::Monogram => "Monogram",
+            Self::IconOnly => "Icon",
+            Self::TextOnly => "Text",
+            Self::CustomImage => "Custom",
+            Self::Hidden => "Hidden",
+        }
+    }
+}
+
+/// Customizable branding, logo, and topbar header settings persisted via `app_prefs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct BrandConfig {
+    pub logo_mode: BrandLogoMode,
+    pub custom_logo_path: String,
+    pub app_title: String,
+    pub header_badge_text: String,
+    pub show_search_bar: bool,
+    pub show_server_status: bool,
+    pub show_sync_button: bool,
+    pub show_codec_strip: bool,
+    pub compact_sidebar: bool,
+}
+
+impl Default for BrandConfig {
+    fn default() -> Self {
+        Self {
+            logo_mode: BrandLogoMode::Wordmark,
+            custom_logo_path: String::new(),
+            app_title: String::from("Psyonic"),
+            header_badge_text: String::new(),
+            show_search_bar: true,
+            show_server_status: true,
+            show_sync_button: true,
+            show_codec_strip: true,
+            compact_sidebar: false,
+        }
+    }
+}
 
 /// Top-level routes matching `Psysonic/psysonic`'s desktop sidebar.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -34,6 +133,7 @@ pub enum NavSection {
     MostPlayed,
     NowPlaying,
     Statistics,
+    Equalizer,
     Search,
     Settings,
 }
@@ -88,7 +188,44 @@ pub enum UiEffect {
     EnqueueAlbumById(AlbumId),
     SearchLibrary(String),
     PlayTrackNow(Track),
-    LoadLyrics(TrackId),
+    LoadLyrics {
+        track_id: TrackId,
+        artist: String,
+        title: String,
+    },
+    CreatePlaylist {
+        name: String,
+    },
+    RenamePlaylist {
+        playlist_id: PlaylistId,
+        name: String,
+    },
+    TogglePlaylistPublic {
+        playlist_id: PlaylistId,
+        public: bool,
+    },
+    DeletePlaylist(PlaylistId),
+    AddTrackToPlaylist {
+        playlist_id: PlaylistId,
+        track_id: TrackId,
+    },
+    RemoveTrackFromPlaylist {
+        playlist_id: PlaylistId,
+        index: usize,
+    },
+    ToggleTrackStar {
+        track_id: TrackId,
+        starred: bool,
+    },
+    ToggleAlbumStar {
+        album_id: AlbumId,
+        starred: bool,
+    },
+    SavePref {
+        key: String,
+        value: String,
+    },
+    LoadCustomLogo(String),
     DispatchPlayerCommand(PlayerCommand),
     ScrobbleCompleted(TrackId),
     LoadCoverArt(CoverArtId),
@@ -103,9 +240,28 @@ pub enum Message {
     NavigateForward,
     ToggleQueuePanel,
     SelectQueueTab(QueueTab),
+    ToggleFullscreen,
+    CloseOverlays,
     SelectTheme(PsyonicTheme),
     OpenArtistDetail(ArtistId),
     OpenAlbumDetail(AlbumId),
+
+    // Branding, logo & header customization
+    SelectLogoMode(BrandLogoMode),
+    CustomLogoPathChanged(String),
+    ApplyCustomLogoPath,
+    CustomLogoLoaded {
+        is_svg: bool,
+        bytes: Vec<u8>,
+    },
+    AppTitleChanged(String),
+    HeaderBadgeChanged(String),
+    ToggleShowSearchBar,
+    ToggleShowServerStatus,
+    ToggleShowSyncButton,
+    ToggleShowCodecStrip,
+    ToggleCompactSidebar,
+    PrefsLoaded(Vec<(String, String)>),
 
     // Mainstage hero carousel
     HeroPrev,
@@ -131,10 +287,53 @@ pub enum Message {
     PlaylistSelected(PlaylistId),
     SearchQueryChanged(String),
 
+    // Playlist CRUD & membership
+    NewPlaylistNameChanged(String),
+    CreatePlaylist,
+    PlaylistCreated(Playlist),
+    RenamePlaylistDraftChanged(String),
+    RenameSelectedPlaylist,
+    ToggleSelectedPlaylistPublic,
+    RequestDeletePlaylist(Option<PlaylistId>),
+    ConfirmDeletePlaylist(PlaylistId),
+    PlaylistDeleted(PlaylistId),
+    OpenAddToPlaylist(TrackId),
+    CloseAddToPlaylist,
+    AddTrackToPlaylist {
+        playlist_id: PlaylistId,
+        track_id: TrackId,
+    },
+    RemovePlaylistTrack(usize),
+
+    // Favorites / starring
+    ToggleTrackStar(TrackId),
+    ToggleAlbumStar(AlbumId),
+    TrackStarUpdated {
+        track_id: TrackId,
+        starred: bool,
+    },
+    AlbumStarUpdated {
+        album_id: AlbumId,
+        starred: bool,
+    },
+
+    // Lyrics timing
+    NudgeLyricsOffset(i64),
+    ResetLyricsOffset,
+
+    // Equalizer
+    ToggleEq,
+    SetEqBand {
+        band: usize,
+        db: i8,
+    },
+    ApplyEqPreset([i8; 5]),
+
     // Playback & queue
     PlayTrack(TrackId),
     PlayAlbumTracks,
     PlayPlaylistTracks,
+    EnqueuePlaylistTracks,
     EnqueueTrack(TrackId),
     PlayNextTrack(TrackId),
     RemoveQueueItem(usize),
@@ -169,7 +368,7 @@ pub enum Message {
     },
     LyricsLoaded {
         track_id: TrackId,
-        text: Option<String>,
+        lyrics: Option<TrackLyrics>,
     },
     PlayerEventReceived(PlayerEvent),
     Tick,
@@ -179,11 +378,15 @@ pub enum Message {
 /// Root UI state model rendered by [`crate::view::view`].
 pub struct AppState {
     pub theme: PsyonicTheme,
+    pub brand: BrandConfig,
+    pub custom_logo_image: Option<ImageHandle>,
+    pub custom_logo_svg: Option<Vec<u8>>,
     pub section: NavSection,
     pub back_stack: Vec<NavSection>,
     pub forward_stack: Vec<NavSection>,
     pub queue_panel_open: bool,
     pub queue_tab: QueueTab,
+    pub fullscreen_open: bool,
     pub hero_index: usize,
     pub connection: ConnectionStatus,
     pub server_form: ServerForm,
@@ -201,12 +404,18 @@ pub struct AppState {
     pub playlists: Vec<Playlist>,
     pub selected_playlist: Option<PlaylistId>,
     pub playlist_tracks: Vec<Track>,
+    pub new_playlist_name: String,
+    pub rename_playlist_draft: String,
+    pub confirm_delete_playlist: Option<PlaylistId>,
+    pub add_to_playlist_track: Option<TrackId>,
     pub search_query: String,
     pub search_results: SearchResults,
     pub queue: PlayQueue,
     pub playback_state: PlaybackState,
     pub active_track_id: Option<TrackId>,
-    pub active_lyrics: Option<String>,
+    pub active_lyrics: Option<TrackLyrics>,
+    pub lyrics_offset_ms: i64,
+    pub eq: EqSettings,
     user_stopped: bool,
     pub position_ms: u64,
     pub duration_ms: u64,
@@ -229,11 +438,15 @@ impl AppState {
     pub fn new() -> Self {
         Self {
             theme: PsyonicTheme::default(),
+            brand: BrandConfig::default(),
+            custom_logo_image: None,
+            custom_logo_svg: None,
             section: NavSection::Mainstage,
             back_stack: Vec::new(),
             forward_stack: Vec::new(),
             queue_panel_open: true,
             queue_tab: QueueTab::Queue,
+            fullscreen_open: false,
             hero_index: 0,
             connection: ConnectionStatus::Disconnected,
             server_form: ServerForm::default(),
@@ -251,12 +464,18 @@ impl AppState {
             playlists: Vec::new(),
             selected_playlist: None,
             playlist_tracks: Vec::new(),
+            new_playlist_name: String::new(),
+            rename_playlist_draft: String::new(),
+            confirm_delete_playlist: None,
+            add_to_playlist_track: None,
             search_query: String::new(),
             search_results: SearchResults::default(),
             queue: PlayQueue::new(),
             playback_state: PlaybackState::Stopped,
             active_track_id: None,
             active_lyrics: None,
+            lyrics_offset_ms: 0,
+            eq: EqSettings::default(),
             user_stopped: false,
             position_ms: 0,
             duration_ms: 0,
@@ -266,6 +485,29 @@ impl AppState {
             track_cache: HashMap::new(),
             error_banner: None,
         }
+    }
+
+    /// Computes the dynamic OS window title using [`BrandConfig::app_title`] and active track.
+    #[must_use]
+    pub fn window_title(&self) -> String {
+        let base = if self.brand.app_title.trim().is_empty() {
+            "Psyonic"
+        } else {
+            self.brand.app_title.trim()
+        };
+        if self.playback_state == PlaybackState::Playing
+            && let Some(track) = self.active_track()
+        {
+            return format!("{} — {} · {base}", track.title, track.artist_name);
+        }
+        base.to_owned()
+    }
+
+    /// Effective lyric timestamp (ms) adjusted by [`Self::lyrics_offset_ms`].
+    #[must_use]
+    pub fn lyrics_position_ms(&self) -> u64 {
+        let pos = i64::try_from(self.position_ms).unwrap_or(i64::MAX);
+        u64::try_from(pos.saturating_add(self.lyrics_offset_ms).max(0)).unwrap_or(0)
     }
 
     /// Returns `true` when the centered Login screen should replace the main shell.
@@ -313,6 +555,7 @@ impl AppState {
         let mut effects = Vec::new();
         match msg {
             Message::SelectSection(section) => {
+                self.fullscreen_open = false;
                 self.navigate_to(section.clone());
                 self.effects_for_section(&section, &mut effects);
             }
@@ -336,8 +579,17 @@ impl AppState {
             Message::SelectQueueTab(tab) => {
                 self.queue_tab = tab;
             }
+            Message::ToggleFullscreen => {
+                self.fullscreen_open = !self.fullscreen_open;
+            }
+            Message::CloseOverlays => {
+                self.fullscreen_open = false;
+                self.add_to_playlist_track = None;
+                self.confirm_delete_playlist = None;
+            }
             Message::SelectTheme(theme) => {
                 self.theme = theme;
+                effects.push(save_pref("ui.theme", theme.id()));
             }
             Message::OpenArtistDetail(id) | Message::ArtistSelected(id) => {
                 self.selected_artist = Some(id.clone());
@@ -348,6 +600,81 @@ impl AppState {
                 self.selected_album = Some(id.clone());
                 self.navigate_to(NavSection::AlbumDetail(id.clone()));
                 effects.push(UiEffect::SelectAlbum(id));
+            }
+            Message::SelectLogoMode(mode) => {
+                self.brand.logo_mode = mode;
+                effects.push(save_pref("brand.logo_mode", mode.id()));
+            }
+            Message::CustomLogoPathChanged(path) => {
+                self.brand.custom_logo_path = path;
+            }
+            Message::ApplyCustomLogoPath => {
+                let path = self.brand.custom_logo_path.trim().to_owned();
+                self.brand.custom_logo_path.clone_from(&path);
+                effects.push(save_pref("brand.custom_logo_path", &path));
+                if !path.is_empty() {
+                    self.brand.logo_mode = BrandLogoMode::CustomImage;
+                    effects.push(save_pref(
+                        "brand.logo_mode",
+                        BrandLogoMode::CustomImage.id(),
+                    ));
+                    effects.push(UiEffect::LoadCustomLogo(path));
+                }
+            }
+            Message::CustomLogoLoaded { is_svg, bytes } => {
+                if is_svg {
+                    self.custom_logo_svg = Some(bytes);
+                    self.custom_logo_image = None;
+                } else {
+                    self.custom_logo_image = Some(ImageHandle::from_bytes(bytes));
+                    self.custom_logo_svg = None;
+                }
+            }
+            Message::AppTitleChanged(title) => {
+                self.brand.app_title.clone_from(&title);
+                effects.push(save_pref("brand.app_title", &title));
+            }
+            Message::HeaderBadgeChanged(badge) => {
+                self.brand.header_badge_text.clone_from(&badge);
+                effects.push(save_pref("brand.header_badge_text", &badge));
+            }
+            Message::ToggleShowSearchBar => {
+                self.brand.show_search_bar = !self.brand.show_search_bar;
+                effects.push(save_bool(
+                    "brand.show_search_bar",
+                    self.brand.show_search_bar,
+                ));
+            }
+            Message::ToggleShowServerStatus => {
+                self.brand.show_server_status = !self.brand.show_server_status;
+                effects.push(save_bool(
+                    "brand.show_server_status",
+                    self.brand.show_server_status,
+                ));
+            }
+            Message::ToggleShowSyncButton => {
+                self.brand.show_sync_button = !self.brand.show_sync_button;
+                effects.push(save_bool(
+                    "brand.show_sync_button",
+                    self.brand.show_sync_button,
+                ));
+            }
+            Message::ToggleShowCodecStrip => {
+                self.brand.show_codec_strip = !self.brand.show_codec_strip;
+                effects.push(save_bool(
+                    "brand.show_codec_strip",
+                    self.brand.show_codec_strip,
+                ));
+            }
+            Message::ToggleCompactSidebar => {
+                self.brand.compact_sidebar = !self.brand.compact_sidebar;
+                effects.push(save_bool(
+                    "brand.compact_sidebar",
+                    self.brand.compact_sidebar,
+                ));
+            }
+            Message::PrefsLoaded(prefs) => {
+                self.apply_prefs(prefs, &mut effects);
             }
             Message::HeroPrev => {
                 let len = self.hero_albums().len();
@@ -426,8 +753,154 @@ impl AppState {
                 self.sync_status_message = msg;
             }
             Message::PlaylistSelected(id) => {
+                if let Some(pl) = self.playlists.iter().find(|p| p.id == id) {
+                    self.rename_playlist_draft.clone_from(&pl.name);
+                }
+                self.confirm_delete_playlist = None;
                 self.selected_playlist = Some(id.clone());
                 effects.push(UiEffect::SelectPlaylist(id));
+            }
+            Message::NewPlaylistNameChanged(val) => {
+                self.new_playlist_name = val;
+            }
+            Message::CreatePlaylist => {
+                let name = self.new_playlist_name.trim().to_owned();
+                if !name.is_empty() {
+                    self.new_playlist_name.clear();
+                    effects.push(UiEffect::CreatePlaylist { name });
+                }
+            }
+            Message::PlaylistCreated(pl) => {
+                let id = pl.id.clone();
+                self.rename_playlist_draft.clone_from(&pl.name);
+                self.playlists.push(pl);
+                self.selected_playlist = Some(id.clone());
+                self.playlist_tracks.clear();
+                effects.push(UiEffect::SelectPlaylist(id));
+            }
+            Message::RenamePlaylistDraftChanged(val) => {
+                self.rename_playlist_draft = val;
+            }
+            Message::RenameSelectedPlaylist => {
+                let name = self.rename_playlist_draft.trim().to_owned();
+                if let Some(ref pid) = self.selected_playlist
+                    && !name.is_empty()
+                {
+                    if let Some(pl) = self.playlists.iter_mut().find(|p| &p.id == pid) {
+                        pl.name.clone_from(&name);
+                    }
+                    effects.push(UiEffect::RenamePlaylist {
+                        playlist_id: pid.clone(),
+                        name,
+                    });
+                }
+            }
+            Message::ToggleSelectedPlaylistPublic => {
+                if let Some(ref pid) = self.selected_playlist
+                    && let Some(pl) = self.playlists.iter_mut().find(|p| &p.id == pid)
+                {
+                    pl.public = !pl.public;
+                    effects.push(UiEffect::TogglePlaylistPublic {
+                        playlist_id: pid.clone(),
+                        public: pl.public,
+                    });
+                }
+            }
+            Message::RequestDeletePlaylist(pid) => {
+                self.confirm_delete_playlist = pid;
+            }
+            Message::ConfirmDeletePlaylist(pid) => {
+                self.confirm_delete_playlist = None;
+                effects.push(UiEffect::DeletePlaylist(pid));
+            }
+            Message::PlaylistDeleted(pid) => {
+                self.playlists.retain(|p| p.id != pid);
+                if self.selected_playlist.as_ref() == Some(&pid) {
+                    self.selected_playlist = None;
+                    self.playlist_tracks.clear();
+                    self.rename_playlist_draft.clear();
+                }
+            }
+            Message::OpenAddToPlaylist(tid) => {
+                self.add_to_playlist_track = Some(tid);
+            }
+            Message::CloseAddToPlaylist => {
+                self.add_to_playlist_track = None;
+            }
+            Message::AddTrackToPlaylist {
+                playlist_id,
+                track_id,
+            } => {
+                self.add_to_playlist_track = None;
+                effects.push(UiEffect::AddTrackToPlaylist {
+                    playlist_id,
+                    track_id,
+                });
+            }
+            Message::RemovePlaylistTrack(index) => {
+                if let Some(ref pid) = self.selected_playlist
+                    && index < self.playlist_tracks.len()
+                {
+                    self.playlist_tracks.remove(index);
+                    effects.push(UiEffect::RemoveTrackFromPlaylist {
+                        playlist_id: pid.clone(),
+                        index,
+                    });
+                }
+            }
+            Message::ToggleTrackStar(track_id) => {
+                let next = !self.find_track(&track_id).is_some_and(|t| t.starred);
+                self.set_track_starred_local(&track_id, next);
+                effects.push(UiEffect::ToggleTrackStar {
+                    track_id,
+                    starred: next,
+                });
+            }
+            Message::ToggleAlbumStar(album_id) => {
+                let next = !self
+                    .all_albums
+                    .iter()
+                    .find(|a| a.id == album_id)
+                    .is_some_and(|a| a.starred);
+                self.set_album_starred_local(&album_id, next);
+                effects.push(UiEffect::ToggleAlbumStar {
+                    album_id,
+                    starred: next,
+                });
+            }
+            Message::TrackStarUpdated { track_id, starred } => {
+                self.set_track_starred_local(&track_id, starred);
+            }
+            Message::AlbumStarUpdated { album_id, starred } => {
+                self.set_album_starred_local(&album_id, starred);
+            }
+            Message::NudgeLyricsOffset(delta_ms) => {
+                self.lyrics_offset_ms = self.lyrics_offset_ms.saturating_add(delta_ms);
+            }
+            Message::ResetLyricsOffset => {
+                self.lyrics_offset_ms = 0;
+            }
+            Message::ToggleEq => {
+                self.eq.enabled = !self.eq.enabled;
+                effects.push(UiEffect::DispatchPlayerCommand(PlayerCommand::SetEq(
+                    self.eq,
+                )));
+            }
+            Message::SetEqBand { band, db } => {
+                if band < 5 {
+                    self.eq.bands_db[band] = clamp_band_db(db);
+                    effects.push(UiEffect::DispatchPlayerCommand(PlayerCommand::SetEq(
+                        self.eq,
+                    )));
+                }
+            }
+            Message::ApplyEqPreset(bands) => {
+                self.eq.enabled = true;
+                self.eq.bands_db = bands;
+                self.eq = self.eq.clamped();
+                effects.push(UiEffect::DispatchPlayerCommand(PlayerCommand::SetEq(
+                    self.eq,
+                )));
             }
             Message::SearchQueryChanged(query) => {
                 self.search_query.clone_from(&query);
@@ -451,6 +924,13 @@ impl AppState {
                 let tracks = self.playlist_tracks.clone();
                 if !tracks.is_empty() {
                     self.start_queue_with(&tracks, &mut effects);
+                }
+            }
+            Message::EnqueuePlaylistTracks => {
+                let tracks = self.playlist_tracks.clone();
+                for track in tracks {
+                    self.queue.enqueue(QueueItem::from_track(&track));
+                    self.track_cache.insert(track.id.clone(), track);
                 }
             }
             Message::EnqueueTrack(track_id) => {
@@ -586,9 +1066,9 @@ impl AppState {
             Message::CoverArtLoaded { id, bytes } => {
                 self.insert_cover_art(id, ImageHandle::from_bytes(bytes));
             }
-            Message::LyricsLoaded { track_id, text } => {
+            Message::LyricsLoaded { track_id, lyrics } => {
                 if self.active_track_id.as_ref() == Some(&track_id) {
-                    self.active_lyrics = text;
+                    self.active_lyrics = lyrics;
                 }
             }
             Message::PlayerEventReceived(event) => self.apply_player_event(event, &mut effects),
@@ -598,6 +1078,71 @@ impl AppState {
             }
         }
         effects
+    }
+
+    fn apply_prefs(&mut self, prefs: Vec<(String, String)>, effects: &mut Vec<UiEffect>) {
+        for (k, v) in prefs {
+            match k.as_str() {
+                "ui.theme" => {
+                    if let Some(t) = PsyonicTheme::from_id(&v) {
+                        self.theme = t;
+                    }
+                }
+                "brand.logo_mode" => {
+                    if let Some(mode) = BrandLogoMode::from_id(&v) {
+                        self.brand.logo_mode = mode;
+                    }
+                }
+                "brand.custom_logo_path" => {
+                    if !v.trim().is_empty() {
+                        effects.push(UiEffect::LoadCustomLogo(v.clone()));
+                    }
+                    self.brand.custom_logo_path = v;
+                }
+                "brand.app_title" => {
+                    if !v.trim().is_empty() {
+                        self.brand.app_title = v;
+                    }
+                }
+                "brand.header_badge_text" => self.brand.header_badge_text = v,
+                "brand.show_search_bar" => self.brand.show_search_bar = v == "true",
+                "brand.show_server_status" => self.brand.show_server_status = v == "true",
+                "brand.show_sync_button" => self.brand.show_sync_button = v == "true",
+                "brand.show_codec_strip" => self.brand.show_codec_strip = v == "true",
+                "brand.compact_sidebar" => self.brand.compact_sidebar = v == "true",
+                _ => {}
+            }
+        }
+    }
+
+    fn set_track_starred_local(&mut self, track_id: &TrackId, starred: bool) {
+        if let Some(t) = self.track_cache.get_mut(track_id) {
+            t.starred = starred;
+        }
+        for list in [
+            &mut self.album_tracks,
+            &mut self.playlist_tracks,
+            &mut self.all_tracks,
+            &mut self.search_results.tracks,
+        ] {
+            for t in list.iter_mut().filter(|t| &t.id == track_id) {
+                t.starred = starred;
+            }
+        }
+    }
+
+    fn set_album_starred_local(&mut self, album_id: &AlbumId, starred: bool) {
+        for list in [
+            &mut self.all_albums,
+            &mut self.recent_albums,
+            &mut self.discover_albums,
+            &mut self.albums,
+            &mut self.search_results.albums,
+        ] {
+            for a in list.iter_mut().filter(|a| &a.id == album_id) {
+                a.starred = starred;
+            }
+        }
     }
 
     fn navigate_to(&mut self, target: NavSection) {
@@ -638,6 +1183,7 @@ impl AppState {
         self.queue.replace(items, Some(0));
         self.active_track_id = Some(first.id.clone());
         self.active_lyrics = None;
+        self.lyrics_offset_ms = 0;
         self.user_stopped = false;
         self.duration_ms = first.duration_ms;
         self.position_ms = 0;
@@ -646,7 +1192,11 @@ impl AppState {
         {
             effects.push(UiEffect::LoadCoverArt(cid.clone()));
         }
-        effects.push(UiEffect::LoadLyrics(first.id.clone()));
+        effects.push(UiEffect::LoadLyrics {
+            track_id: first.id.clone(),
+            artist: first.artist_name.clone(),
+            title: first.title.clone(),
+        });
         effects.push(UiEffect::PlayTrackNow(first));
     }
 
@@ -666,6 +1216,7 @@ impl AppState {
         if let Some(track) = self.find_track(tid).cloned() {
             self.active_track_id = Some(track.id.clone());
             self.active_lyrics = None;
+            self.lyrics_offset_ms = 0;
             self.user_stopped = false;
             self.duration_ms = track.duration_ms;
             self.position_ms = 0;
@@ -674,7 +1225,11 @@ impl AppState {
             {
                 effects.push(UiEffect::LoadCoverArt(cid.clone()));
             }
-            effects.push(UiEffect::LoadLyrics(track.id.clone()));
+            effects.push(UiEffect::LoadLyrics {
+                track_id: track.id.clone(),
+                artist: track.artist_name.clone(),
+                title: track.title.clone(),
+            });
             effects.push(UiEffect::PlayTrackNow(track));
         }
     }
@@ -754,6 +1309,17 @@ impl AppState {
     }
 }
 
+fn save_pref(key: &str, value: &str) -> UiEffect {
+    UiEffect::SavePref {
+        key: key.to_owned(),
+        value: value.to_owned(),
+    }
+}
+
+fn save_bool(key: &str, value: bool) -> UiEffect {
+    save_pref(key, if value { "true" } else { "false" })
+}
+
 impl UiShell for AppState {
     fn set_playback_state(&mut self, state: PlaybackState) {
         self.playback_state = state;
@@ -815,8 +1381,9 @@ mod tests {
         let mut state = AppState::new();
         assert_eq!(state.theme, PsyonicTheme::CatppuccinMocha);
 
-        state.reduce(Message::SelectTheme(PsyonicTheme::KanagawaWave));
-        assert_eq!(state.theme, PsyonicTheme::KanagawaWave);
+        let fx = state.reduce(Message::SelectTheme(PsyonicTheme::StarkHud));
+        assert_eq!(state.theme, PsyonicTheme::StarkHud);
+        assert!(matches!(fx.first(), Some(UiEffect::SavePref { .. })));
 
         state.reduce(Message::ToggleQueuePanel);
         assert!(!state.queue_panel_open);
@@ -855,6 +1422,38 @@ mod tests {
             fx,
             UiEffect::PlayTrackNow(t) if t.id == TrackId::new("t2")
         )));
+    }
+
+    #[test]
+    fn branding_prefs_eq_and_lyrics_offset_work() {
+        let mut state = AppState::new();
+        state.reduce(Message::PrefsLoaded(vec![
+            (String::from("ui.theme"), String::from("vision-navy")),
+            (String::from("brand.logo_mode"), String::from("monogram")),
+            (String::from("brand.app_title"), String::from("MyHiFi")),
+            (
+                String::from("brand.header_badge_text"),
+                String::from("FLAC"),
+            ),
+        ]));
+        assert_eq!(state.theme, PsyonicTheme::VisionNavy);
+        assert_eq!(state.brand.logo_mode, BrandLogoMode::Monogram);
+        assert_eq!(state.window_title(), "MyHiFi");
+        assert_eq!(state.brand.header_badge_text, "FLAC");
+
+        let fx = state.reduce(Message::ApplyEqPreset([6, 4, 0, 2, 5]));
+        assert!(state.eq.enabled);
+        assert_eq!(state.eq.bands_db, [6, 4, 0, 2, 5]);
+        assert!(matches!(
+            fx.first(),
+            Some(UiEffect::DispatchPlayerCommand(PlayerCommand::SetEq(_)))
+        ));
+
+        state.position_ms = 5_000;
+        state.reduce(Message::NudgeLyricsOffset(-1_000));
+        assert_eq!(state.lyrics_position_ms(), 4_000);
+        state.reduce(Message::ResetLyricsOffset);
+        assert_eq!(state.lyrics_position_ms(), 5_000);
     }
 
     #[test]

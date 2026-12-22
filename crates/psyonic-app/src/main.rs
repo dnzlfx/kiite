@@ -5,6 +5,7 @@ mod runtime;
 
 use std::time::Duration;
 
+use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::{Element, Size, Subscription, Task, time, window};
 use psyonic_core::PlaybackState;
 use psyonic_ui::{AppState, Message, view};
@@ -66,7 +67,33 @@ impl PsyonicApp {
 
     fn subscription(&self) -> Subscription<Message> {
         let _ = self;
-        time::every(Duration::from_millis(250)).map(|_| Message::Tick)
+        let ticks = time::every(Duration::from_millis(250)).map(|_| Message::Tick);
+        let keys = keyboard::listen().filter_map(|event| {
+            let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
+                return None;
+            };
+            match (key, modifiers) {
+                (Key::Named(Named::Escape), _) => Some(Message::CloseOverlays),
+                (Key::Named(Named::Space), m) if m.contains(Modifiers::CTRL) => {
+                    Some(Message::TogglePlayPause)
+                }
+                (Key::Named(Named::ArrowRight), m) if m.contains(Modifiers::CTRL) => {
+                    Some(Message::NextTrack)
+                }
+                (Key::Named(Named::ArrowLeft), m) if m.contains(Modifiers::CTRL) => {
+                    Some(Message::PreviousTrack)
+                }
+                (Key::Character(ref c), m)
+                    if c.eq_ignore_ascii_case("f")
+                        && m.contains(Modifiers::CTRL)
+                        && m.contains(Modifiers::SHIFT) =>
+                {
+                    Some(Message::ToggleFullscreen)
+                }
+                _ => None,
+            }
+        });
+        Subscription::batch([ticks, keys])
     }
 }
 
@@ -84,7 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         PsyonicApp::update,
         PsyonicApp::view,
     )
-    .title("Psyonic")
+    .title(|app: &PsyonicApp| app.state.window_title())
     .theme(|app: &PsyonicApp| app.state.theme.iced_theme())
     .window(window::Settings {
         size: Size::new(1320.0, 820.0),

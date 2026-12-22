@@ -219,6 +219,10 @@ impl AudioEngine for PlaybackEngine {
                 self.send_command(EngineCommand::SetVolumePercent(clamped))
                     .map_err(|e| e.to_string())
             }
+            PlayerCommand::SetEq(eq) => {
+                self.shared.set_eq(eq);
+                Ok(())
+            }
             // Queue-level commands are orchestrated by `psyonic-app` / `PlayQueue`.
             PlayerCommand::NextTrack
             | PlayerCommand::PreviousTrack

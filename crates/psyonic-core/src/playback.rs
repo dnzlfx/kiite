@@ -28,6 +28,42 @@ pub const fn clamp_volume_percent(volume: u8) -> u8 {
     if volume > 100 { 100 } else { volume }
 }
 
+/// Clamps an equalizer band gain in decibels into `-12..=12`.
+#[must_use]
+pub const fn clamp_band_db(db: i8) -> i8 {
+    if db < -12 {
+        -12
+    } else if db > 12 {
+        12
+    } else {
+        db
+    }
+}
+
+/// 5-band peaking equalizer configuration shared across core, audio, and UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EqSettings {
+    pub enabled: bool,
+    pub bands_db: [i8; 5],
+}
+
+impl EqSettings {
+    /// Returns a copy with all band gains clamped to `-12..=12` dB.
+    #[must_use]
+    pub const fn clamped(self) -> Self {
+        Self {
+            enabled: self.enabled,
+            bands_db: [
+                clamp_band_db(self.bands_db[0]),
+                clamp_band_db(self.bands_db[1]),
+                clamp_band_db(self.bands_db[2]),
+                clamp_band_db(self.bands_db[3]),
+                clamp_band_db(self.bands_db[4]),
+            ],
+        }
+    }
+}
+
 /// Lightweight track entry stored in the playback queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueItem {
@@ -241,6 +277,7 @@ pub enum PlayerCommand {
     SetVolumePercent(u8),
     SetRepeatMode(RepeatMode),
     SetShuffle(bool),
+    SetEq(EqSettings),
 }
 
 /// Events emitted by the player controller to UI and desktop integrations.

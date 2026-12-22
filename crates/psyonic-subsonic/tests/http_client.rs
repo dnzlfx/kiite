@@ -145,7 +145,15 @@ fn build_response(path: &str, query: &str, range_header: Option<&str>, audio: &[
             "200 OK",
             r#"{"subsonic-response":{"status":"ok","version":"1.16.1","lyricsList":{"structuredLyrics":[{"displayArtist":"Boards of Canada","displayTitle":"Music Is Math","synced":true,"line":[{"start":1200,"value":"The past inside the present"}]}]}}}"#,
         ),
-        "/rest/scrobble.view" => json_response(
+        "/rest/createPlaylist.view" => json_response(
+            "200 OK",
+            r#"{"subsonic-response":{"status":"ok","version":"1.16.1","playlist":{"id":"pl-new","name":"My Mix","songCount":1,"duration":321,"entry":[{"id":"trk-1","title":"Music Is Math","artist":"Boards of Canada","duration":321}]}}}"#,
+        ),
+        "/rest/scrobble.view"
+        | "/rest/updatePlaylist.view"
+        | "/rest/deletePlaylist.view"
+        | "/rest/star.view"
+        | "/rest/unstar.view" => json_response(
             "200 OK",
             r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#,
         ),
@@ -330,5 +338,55 @@ async fn client_treats_navidrome_error_70_as_empty_library()
 
     let artists = client.get_artists().await?;
     assert!(artists.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn client_playlist_crud_and_starring_work() -> Result<(), Box<dyn std::error::Error>> {
+    let server = MockServer::start(Vec::new()).await?;
+    let client = make_client(&server.base_url, "alice")?;
+
+    let (pl, tracks) = client
+        .create_playlist("My Mix", &[TrackId::new("trk-1")])
+        .await?;
+    assert_eq!(pl.name, "My Mix");
+    assert_eq!(tracks.len(), 1);
+
+    client
+        .update_playlist(
+            &pl.id,
+            Some("Renamed"),
+            None,
+            Some(true),
+            &[TrackId::new("trk-2")],
+            &[0],
+        )
+        .await?;
+    client.delete_playlist(&pl.id).await?;
+    client
+        .star(Some(&TrackId::new("trk-1")), None, None)
+        .await?;
+    client
+        .unstar(Some(&TrackId::new("trk-1")), None, None)
+        .await?;
+
+    let recorded = server.recorded();
+    assert!(
+        recorded
+            .iter()
+            .any(|r| r.path == "/rest/createPlaylist.view")
+    );
+    assert!(
+        recorded
+            .iter()
+            .any(|r| r.path == "/rest/updatePlaylist.view")
+    );
+    assert!(
+        recorded
+            .iter()
+            .any(|r| r.path == "/rest/deletePlaylist.view")
+    );
+    assert!(recorded.iter().any(|r| r.path == "/rest/star.view"));
+    assert!(recorded.iter().any(|r| r.path == "/rest/unstar.view"));
     Ok(())
 }

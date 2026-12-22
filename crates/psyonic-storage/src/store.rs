@@ -292,6 +292,115 @@ impl SqliteLibraryStore {
         })
     }
 
+    /// Deletes a playlist and its track membership rows from the local store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] on lock poisoning or `SQLite` failure.
+    pub fn delete_playlist(
+        &self,
+        server_id: &ServerId,
+        playlist_id: &PlaylistId,
+    ) -> Result<(), StorageError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM playlists WHERE server_id = ?1 AND id = ?2",
+                params![server_id.as_str(), playlist_id.as_str()],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Updates the starred/favorite flag for a cached track.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] on lock poisoning or `SQLite` failure.
+    pub fn set_track_starred(
+        &self,
+        server_id: &ServerId,
+        track_id: &TrackId,
+        starred: bool,
+    ) -> Result<(), StorageError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE tracks SET starred = ?3 WHERE server_id = ?1 AND id = ?2",
+                params![server_id.as_str(), track_id.as_str(), i64::from(starred)],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Updates the starred/favorite flag for a cached album.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] on lock poisoning or `SQLite` failure.
+    pub fn set_album_starred(
+        &self,
+        server_id: &ServerId,
+        album_id: &AlbumId,
+        starred: bool,
+    ) -> Result<(), StorageError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE albums SET starred = ?3 WHERE server_id = ?1 AND id = ?2",
+                params![server_id.as_str(), album_id.as_str(), i64::from(starred)],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Reads a non-secret UI preference value by key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] on lock poisoning or `SQLite` failure.
+    pub fn get_pref(&self, key: &str) -> Result<Option<String>, StorageError> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT value FROM app_prefs WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(StorageError::from)
+        })
+    }
+
+    /// Stores a non-secret UI preference key/value pair.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] on lock poisoning or `SQLite` failure.
+    pub fn set_pref(&self, key: &str, value: &str) -> Result<(), StorageError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO app_prefs (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Lists all persisted non-secret UI preference key/value pairs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] on lock poisoning or `SQLite` failure.
+    pub fn list_prefs(&self) -> Result<Vec<(String, String)>, StorageError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT key, value FROM app_prefs")?;
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
     /// Atomically replaces all artists, albums, tracks, and `FTS5` entries for `server_id`.
     ///
     /// # Errors
@@ -1473,6 +1582,25 @@ mod tests {
         let pl_tracks = store.list_playlist_tracks(&s1.id, &PlaylistId::new("pl-1"))?;
         assert_eq!(pl_tracks[0].id, TrackId::new("t1"));
         assert_eq!(pl_tracks[1].id, TrackId::new("t2"));
+
+        // Track/album starring and playlist deletion.
+        store.set_track_starred(&s1.id, &TrackId::new("t1"), true)?;
+        assert!(
+            store
+                .get_track(&s1.id, &TrackId::new("t1"))?
+                .is_some_and(|t| t.starred)
+        );
+        store.set_album_starred(&s1.id, &AlbumId::new("alb-1"), true)?;
+        store.delete_playlist(&s1.id, &PlaylistId::new("pl-1"))?;
+        assert!(store.list_playlists(&s1.id)?.is_empty());
+
+        // App preferences round-trip.
+        store.set_pref("brand.app_title", "My Player")?;
+        assert_eq!(
+            store.get_pref("brand.app_title")?.as_deref(),
+            Some("My Player")
+        );
+        assert_eq!(store.list_prefs()?.len(), 1);
 
         // Cascade delete cleans up FTS5 too.
         store.delete_server(&s1.id)?;

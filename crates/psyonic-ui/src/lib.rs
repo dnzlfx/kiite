@@ -12,7 +12,8 @@ pub mod view;
 use psyonic_core::PlaybackState;
 
 pub use state::{
-    AppState, MAX_COVER_TEXTURES, Message, NavSection, QueueTab, ServerForm, UiEffect,
+    AppState, BrandConfig, BrandLogoMode, MAX_COVER_TEXTURES, Message, NavSection, QueueTab,
+    ServerForm, UiEffect,
 };
 pub use theme::{Palette, PsyonicTheme};
 pub use view::{MAX_VISIBLE_ROWS, format_duration_ms, view};

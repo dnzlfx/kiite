@@ -1,8 +1,8 @@
 //! `OpenSubsonic` and `Navidrome` `JSON` DTOs and conversions into `psyonic-core` types.
 
 use psyonic_core::{
-    Album, AlbumId, Artist, ArtistId, CoverArtId, Playlist, PlaylistId, SearchResults,
-    ServerCapabilities, Track, TrackId,
+    Album, AlbumId, Artist, ArtistId, CoverArtId, LyricLine, Playlist, PlaylistId, SearchResults,
+    ServerCapabilities, Track, TrackId, TrackLyrics,
 };
 use serde::{Deserialize, Deserializer};
 
@@ -40,6 +40,42 @@ pub struct Lyrics {
     pub synced: bool,
     pub lines: Vec<SyncedLyricLine>,
     pub plain_text: Option<String>,
+}
+
+impl Lyrics {
+    /// Converts server lyrics into domain [`TrackLyrics`], parsing LRC timestamps automatically
+    /// when the server sends unsynced text containing `[mm:ss.xx]` markers.
+    #[must_use]
+    pub fn into_core(self) -> TrackLyrics {
+        if self.synced && !self.lines.is_empty() {
+            let mut lines: Vec<LyricLine> = self
+                .lines
+                .into_iter()
+                .map(|l| LyricLine {
+                    start_ms: l.start_ms,
+                    text: l.text,
+                })
+                .collect();
+            lines.sort_by_key(|l| l.start_ms);
+            return TrackLyrics {
+                synced: true,
+                lines,
+                plain_text: None,
+                lang: self.lang,
+            };
+        }
+        if let Some(raw) = self.plain_text {
+            let mut parsed = TrackLyrics::parse_lrc(&raw);
+            parsed.lang = self.lang;
+            return parsed;
+        }
+        TrackLyrics {
+            synced: false,
+            lines: Vec::new(),
+            plain_text: None,
+            lang: self.lang,
+        }
+    }
 }
 
 /// Sort/filter mode accepted by `getAlbumList2.view`.
@@ -573,6 +609,24 @@ impl Search3Container {
             tracks: self.song.into_iter().map(TrackDto::into_core).collect(),
         }
     }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct LegacyLyricsPayload {
+    #[serde(default)]
+    pub lyrics: Option<LegacyLyricsDto>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct LegacyLyricsDto {
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]

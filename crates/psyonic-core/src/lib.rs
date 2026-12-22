@@ -12,9 +12,11 @@ pub mod server;
 
 pub use error::CoreError;
 pub use ids::{AlbumId, ArtistId, CoverArtId, PlaylistId, ServerId, TrackId};
-pub use library::{Album, Artist, Playlist, SearchResults, SyncPhase, SyncProgress, Track};
+pub use library::{
+    Album, Artist, LyricLine, Playlist, SearchResults, SyncPhase, SyncProgress, Track, TrackLyrics,
+};
 pub use playback::{
-    PlayQueue, PlaybackState, PlayerCommand, PlayerEvent, QueueItem, RepeatMode,
-    clamp_volume_percent,
+    EqSettings, PlayQueue, PlaybackState, PlayerCommand, PlayerEvent, QueueItem, RepeatMode,
+    clamp_band_db, clamp_volume_percent,
 };
 pub use server::{ByteRange, ConnectionStatus, ServerCapabilities, ServerProfile};

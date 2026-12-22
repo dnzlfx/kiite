@@ -2,9 +2,9 @@
 //!
 //! Zero mutexes, zero allocations, zero blocking operations.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
-use psyonic_core::{PlaybackState, clamp_volume_percent};
+use psyonic_core::{EqSettings, PlaybackState, clamp_volume_percent};
 
 const STATE_STOPPED: u8 = 0;
 const STATE_LOADING: u8 = 1;
@@ -24,6 +24,9 @@ pub struct SharedAudioState {
     finished: AtomicBool,
     underrun_count: AtomicU64,
     output_error_count: AtomicU64,
+    eq_enabled: AtomicBool,
+    eq_bands_db: [AtomicI8; 5],
+    eq_generation: AtomicU64,
 }
 
 impl SharedAudioState {
@@ -42,6 +45,15 @@ impl SharedAudioState {
             finished: AtomicBool::new(false),
             underrun_count: AtomicU64::new(0),
             output_error_count: AtomicU64::new(0),
+            eq_enabled: AtomicBool::new(false),
+            eq_bands_db: [
+                AtomicI8::new(0),
+                AtomicI8::new(0),
+                AtomicI8::new(0),
+                AtomicI8::new(0),
+                AtomicI8::new(0),
+            ],
+            eq_generation: AtomicU64::new(0),
         }
     }
 
@@ -185,5 +197,42 @@ impl SharedAudioState {
     #[must_use]
     pub fn output_error_count(&self) -> u64 {
         self.output_error_count.load(Ordering::Relaxed)
+    }
+
+    /// Returns the current output device sample rate in Hz.
+    #[must_use]
+    pub fn output_sample_rate_hz(&self) -> u32 {
+        self.output_sample_rate_hz.load(Ordering::Acquire)
+    }
+
+    /// Updates the 5-band equalizer settings lock-free and notifies the RT callback.
+    pub fn set_eq(&self, eq: EqSettings) {
+        let clamped = eq.clamped();
+        self.eq_enabled.store(clamped.enabled, Ordering::Relaxed);
+        for (slot, &db) in self.eq_bands_db.iter().zip(clamped.bands_db.iter()) {
+            slot.store(db, Ordering::Relaxed);
+        }
+        self.eq_generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Reads the current 5-band equalizer settings (RT-safe).
+    #[must_use]
+    pub fn eq_settings(&self) -> EqSettings {
+        EqSettings {
+            enabled: self.eq_enabled.load(Ordering::Relaxed),
+            bands_db: [
+                self.eq_bands_db[0].load(Ordering::Relaxed),
+                self.eq_bands_db[1].load(Ordering::Relaxed),
+                self.eq_bands_db[2].load(Ordering::Relaxed),
+                self.eq_bands_db[3].load(Ordering::Relaxed),
+                self.eq_bands_db[4].load(Ordering::Relaxed),
+            ],
+        }
+    }
+
+    /// Returns the monotonic equalizer generation counter (RT-safe).
+    #[must_use]
+    pub fn eq_generation(&self) -> u64 {
+        self.eq_generation.load(Ordering::Acquire)
     }
 }

@@ -106,9 +106,16 @@ impl AppRuntime {
         let rt = self.clone();
         Task::perform(
             async move {
+                let mut msgs = Vec::new();
+                let prefs = rt.store.list_prefs().unwrap_or_default();
+                if !prefs.is_empty() {
+                    msgs.push(Message::PrefsLoaded(prefs));
+                }
+
                 let servers = rt.store.list_servers().unwrap_or_default();
                 let Some(profile) = servers.into_iter().next() else {
-                    return vec![Message::ConnectionUpdated(ConnectionStatus::Disconnected)];
+                    msgs.push(Message::ConnectionUpdated(ConnectionStatus::Disconnected));
+                    return msgs;
                 };
 
                 if let Ok(mut guard) = rt.active_server.write() {
@@ -119,13 +126,13 @@ impl AppRuntime {
                 let cached_tracks = rt.store.list_tracks(&profile.id, 500).unwrap_or_default();
                 let cached_playlists = rt.store.list_playlists(&profile.id).unwrap_or_default();
                 let needs_initial_sync = cached_artists.is_empty() && cached_albums.is_empty();
-                let mut msgs = vec![
+                msgs.extend([
                     Message::ProfileLoaded(profile.clone()),
                     Message::ArtistsLoaded(cached_artists),
                     Message::AllAlbumsLoaded(cached_albums),
                     Message::AllTracksLoaded(cached_tracks),
                     Message::PlaylistsLoaded(cached_playlists),
-                ];
+                ]);
 
                 let load_creds = Arc::clone(&rt.credentials);
                 let load_sid = profile.id.clone();
@@ -210,7 +217,35 @@ impl AppRuntime {
             UiEffect::EnqueueAlbumById(album_id) => self.enqueue_album_by_id(album_id),
             UiEffect::SearchLibrary(query) => self.search_library(query),
             UiEffect::PlayTrackNow(track) => self.play_track(track),
-            UiEffect::LoadLyrics(track_id) => self.load_lyrics(track_id),
+            UiEffect::LoadLyrics {
+                track_id,
+                artist,
+                title,
+            } => self.load_lyrics(track_id, artist, title),
+            UiEffect::CreatePlaylist { name } => self.create_playlist(name),
+            UiEffect::RenamePlaylist { playlist_id, name } => {
+                self.update_playlist_meta(playlist_id, Some(name), None)
+            }
+            UiEffect::TogglePlaylistPublic {
+                playlist_id,
+                public,
+            } => self.update_playlist_meta(playlist_id, None, Some(public)),
+            UiEffect::DeletePlaylist(playlist_id) => self.delete_playlist(playlist_id),
+            UiEffect::AddTrackToPlaylist {
+                playlist_id,
+                track_id,
+            } => self.add_track_to_playlist(playlist_id, track_id),
+            UiEffect::RemoveTrackFromPlaylist { playlist_id, index } => {
+                self.remove_track_from_playlist(playlist_id, index)
+            }
+            UiEffect::ToggleTrackStar { track_id, starred } => {
+                self.toggle_track_star(track_id, starred)
+            }
+            UiEffect::ToggleAlbumStar { album_id, starred } => {
+                self.toggle_album_star(album_id, starred)
+            }
+            UiEffect::SavePref { key, value } => self.save_pref(key, value),
+            UiEffect::LoadCustomLogo(path) => self.load_custom_logo(path),
             UiEffect::DispatchPlayerCommand(cmd) => self.dispatch_player_command(cmd),
             UiEffect::ScrobbleCompleted(track_id) => self.scrobble_completed(track_id),
             UiEffect::LoadCoverArt(cover_id) => self.load_cover_art(cover_id),
@@ -243,19 +278,23 @@ impl AppRuntime {
 
         if let Ok(rx) = self.mpris_cmd_rx.lock() {
             while let Ok(cmd) = rx.try_recv() {
-                msgs.push(match cmd {
+                let maybe_msg = match cmd {
                     PlayerCommand::TogglePlayPause | PlayerCommand::Resume => {
-                        Message::TogglePlayPause
+                        Some(Message::TogglePlayPause)
                     }
-                    PlayerCommand::Pause | PlayerCommand::Stop => Message::Stop,
-                    PlayerCommand::NextTrack => Message::NextTrack,
-                    PlayerCommand::PreviousTrack => Message::PreviousTrack,
-                    PlayerCommand::SeekMs(ms) => Message::SeekToMs(ms),
-                    PlayerCommand::SetVolumePercent(vol) => Message::VolumeChanged(vol),
-                    PlayerCommand::SetRepeatMode(_) => Message::CycleRepeatMode,
-                    PlayerCommand::SetShuffle(_) => Message::ToggleShuffle,
-                    PlayerCommand::PlayTrack(id) => Message::PlayTrack(id),
-                });
+                    PlayerCommand::Pause | PlayerCommand::Stop => Some(Message::Stop),
+                    PlayerCommand::NextTrack => Some(Message::NextTrack),
+                    PlayerCommand::PreviousTrack => Some(Message::PreviousTrack),
+                    PlayerCommand::SeekMs(ms) => Some(Message::SeekToMs(ms)),
+                    PlayerCommand::SetVolumePercent(vol) => Some(Message::VolumeChanged(vol)),
+                    PlayerCommand::SetRepeatMode(_) => Some(Message::CycleRepeatMode),
+                    PlayerCommand::SetShuffle(_) => Some(Message::ToggleShuffle),
+                    PlayerCommand::PlayTrack(id) => Some(Message::PlayTrack(id)),
+                    PlayerCommand::SetEq(_) => None,
+                };
+                if let Some(msg) = maybe_msg {
+                    msgs.push(msg);
+                }
             }
         }
 
@@ -835,30 +874,253 @@ impl AppRuntime {
         .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
     }
 
-    fn load_lyrics(&self, track_id: TrackId) -> Task<Message> {
+    fn load_lyrics(&self, track_id: TrackId, artist: String, title: String) -> Task<Message> {
         let rt = self.clone();
         let req_id = track_id.clone();
         Task::perform(
             async move {
                 let client = rt.subsonic.read().ok().and_then(|g| g.clone())?;
-                let lyrics = client.get_lyrics(&req_id).await.ok().flatten()?;
-                if lyrics.synced && !lyrics.lines.is_empty() {
-                    let joined = lyrics
-                        .lines
-                        .into_iter()
-                        .map(|l| l.text)
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    Some(joined)
-                } else {
-                    lyrics.plain_text
-                }
+                client
+                    .get_track_lyrics(&req_id, &artist, &title)
+                    .await
+                    .ok()
+                    .flatten()
             },
-            move |text| Message::LyricsLoaded {
+            move |lyrics| Message::LyricsLoaded {
                 track_id: track_id.clone(),
-                text,
+                lyrics,
             },
         )
+    }
+
+    fn create_playlist(&self, name: String) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) else {
+                    return vec![Message::BannerError(Some(String::from(
+                        "Connect to a server before creating playlists.",
+                    )))];
+                };
+                match client.create_playlist(&name, &[]).await {
+                    Ok((pl, tracks)) => {
+                        if let Some(ref sid) = rt.active_server_id() {
+                            let ids: Vec<TrackId> = tracks.iter().map(|t| t.id.clone()).collect();
+                            let _ = rt.store.upsert_playlist(sid, &pl, &ids);
+                        }
+                        vec![Message::PlaylistCreated(pl)]
+                    }
+                    Err(err) => vec![Message::BannerError(Some(err.to_string()))],
+                }
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn update_playlist_meta(
+        &self,
+        playlist_id: PlaylistId,
+        name: Option<String>,
+        public: Option<bool>,
+    ) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) else {
+                    return vec![Message::BannerError(Some(String::from(
+                        "Connect to a server before editing playlists.",
+                    )))];
+                };
+                if let Err(err) = client
+                    .update_playlist(&playlist_id, name.as_deref(), None, public, &[], &[])
+                    .await
+                {
+                    return vec![Message::BannerError(Some(err.to_string()))];
+                }
+                if let Ok((pl, tracks)) = client.get_playlist(&playlist_id).await
+                    && let Some(ref sid) = rt.active_server_id()
+                {
+                    let ids: Vec<TrackId> = tracks.iter().map(|t| t.id.clone()).collect();
+                    let _ = rt.store.upsert_playlist(sid, &pl, &ids);
+                }
+                let updated = rt
+                    .active_server_id()
+                    .and_then(|sid| rt.store.list_playlists(&sid).ok())
+                    .unwrap_or_default();
+                vec![Message::PlaylistsLoaded(updated)]
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn delete_playlist(&self, playlist_id: PlaylistId) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) else {
+                    return vec![Message::BannerError(Some(String::from(
+                        "Connect to a server before deleting playlists.",
+                    )))];
+                };
+                if let Err(err) = client.delete_playlist(&playlist_id).await {
+                    return vec![Message::BannerError(Some(err.to_string()))];
+                }
+                if let Some(ref sid) = rt.active_server_id() {
+                    let _ = rt.store.delete_playlist(sid, &playlist_id);
+                }
+                vec![Message::PlaylistDeleted(playlist_id)]
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn add_track_to_playlist(&self, playlist_id: PlaylistId, track_id: TrackId) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) else {
+                    return vec![Message::BannerError(Some(String::from(
+                        "Connect to a server before editing playlists.",
+                    )))];
+                };
+                if let Err(err) = client
+                    .update_playlist(&playlist_id, None, None, None, &[track_id], &[])
+                    .await
+                {
+                    return vec![Message::BannerError(Some(err.to_string()))];
+                }
+                if let Ok((pl, tracks)) = client.get_playlist(&playlist_id).await
+                    && let Some(ref sid) = rt.active_server_id()
+                {
+                    let _ = rt.store.upsert_tracks(sid, &tracks);
+                    let ids: Vec<TrackId> = tracks.iter().map(|t| t.id.clone()).collect();
+                    let _ = rt.store.upsert_playlist(sid, &pl, &ids);
+                    let all_pls = rt.store.list_playlists(sid).unwrap_or_default();
+                    return vec![
+                        Message::PlaylistsLoaded(all_pls),
+                        Message::PlaylistTracksLoaded(tracks),
+                    ];
+                }
+                Vec::new()
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn remove_track_from_playlist(&self, playlist_id: PlaylistId, index: usize) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) else {
+                    return vec![Message::BannerError(Some(String::from(
+                        "Connect to a server before editing playlists.",
+                    )))];
+                };
+                if let Err(err) = client
+                    .update_playlist(&playlist_id, None, None, None, &[], &[index])
+                    .await
+                {
+                    return vec![Message::BannerError(Some(err.to_string()))];
+                }
+                if let Ok((pl, tracks)) = client.get_playlist(&playlist_id).await
+                    && let Some(ref sid) = rt.active_server_id()
+                {
+                    let ids: Vec<TrackId> = tracks.iter().map(|t| t.id.clone()).collect();
+                    let _ = rt.store.upsert_playlist(sid, &pl, &ids);
+                    let all_pls = rt.store.list_playlists(sid).unwrap_or_default();
+                    return vec![
+                        Message::PlaylistsLoaded(all_pls),
+                        Message::PlaylistTracksLoaded(tracks),
+                    ];
+                }
+                Vec::new()
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn toggle_track_star(&self, track_id: TrackId, starred: bool) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                if let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) {
+                    let res = if starred {
+                        client.star(Some(&track_id), None, None).await
+                    } else {
+                        client.unstar(Some(&track_id), None, None).await
+                    };
+                    if let Err(err) = res {
+                        return vec![Message::BannerError(Some(err.to_string()))];
+                    }
+                }
+                if let Some(ref sid) = rt.active_server_id() {
+                    let _ = rt.store.set_track_starred(sid, &track_id, starred);
+                }
+                vec![Message::TrackStarUpdated { track_id, starred }]
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn toggle_album_star(&self, album_id: AlbumId, starred: bool) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                if let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) {
+                    let res = if starred {
+                        client.star(None, Some(&album_id), None).await
+                    } else {
+                        client.unstar(None, Some(&album_id), None).await
+                    };
+                    if let Err(err) = res {
+                        return vec![Message::BannerError(Some(err.to_string()))];
+                    }
+                }
+                if let Some(ref sid) = rt.active_server_id() {
+                    let _ = rt.store.set_album_starred(sid, &album_id, starred);
+                }
+                vec![Message::AlbumStarUpdated { album_id, starred }]
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn save_pref(&self, key: String, value: String) -> Task<Message> {
+        let store = Arc::clone(&self.store);
+        Task::perform(
+            async move {
+                let _ = store.set_pref(&key, &value);
+            },
+            |()| Message::Tick,
+        )
+    }
+
+    fn load_custom_logo(&self, path: String) -> Task<Message> {
+        let _ = self;
+        Task::perform(
+            async move {
+                let trimmed = path.trim();
+                let bytes = match std::fs::read(trimmed) {
+                    Ok(b) => b,
+                    Err(err) => {
+                        return vec![Message::BannerError(Some(format!(
+                            "Could not load custom logo '{trimmed}': {err}"
+                        )))];
+                    }
+                };
+                let is_svg = trimmed.to_ascii_lowercase().ends_with(".svg");
+                vec![Message::CustomLogoLoaded { is_svg, bytes }]
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
     }
 
     fn search_library(&self, query: String) -> Task<Message> {

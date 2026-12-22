@@ -13,6 +13,7 @@ use std::sync::Arc;
 use cpal::{FromSample, Sample};
 use rtrb::Consumer;
 
+use crate::eq::FiveBandEq;
 use crate::shared::SharedAudioState;
 
 /// Consumes interleaved `f32` samples from a lock-free SPSC ring buffer inside an audio callback.
@@ -21,6 +22,9 @@ pub struct AudioRenderer {
     shared: Arc<SharedAudioState>,
     last_flush_gen: u64,
     output_channels: usize,
+    eq: FiveBandEq,
+    last_eq_gen: u64,
+    eq_enabled: bool,
 }
 
 impl AudioRenderer {
@@ -32,11 +36,32 @@ impl AudioRenderer {
         output_channels: u16,
     ) -> Self {
         let last_flush_gen = shared.flush_generation();
+        let last_eq_gen = shared.eq_generation();
+        let eq_cfg = shared.eq_settings();
+        #[allow(clippy::cast_precision_loss)]
+        let sr = shared.output_sample_rate_hz().max(1) as f32;
+        let mut eq = FiveBandEq::new(sr);
+        eq.configure(sr, eq_cfg.bands_db);
         Self {
             consumer,
             shared,
             last_flush_gen,
             output_channels: usize::from(output_channels),
+            eq,
+            last_eq_gen,
+            eq_enabled: eq_cfg.enabled,
+        }
+    }
+
+    fn sync_eq(&mut self) {
+        let current_gen = self.shared.eq_generation();
+        if current_gen != self.last_eq_gen {
+            let eq_cfg = self.shared.eq_settings();
+            #[allow(clippy::cast_precision_loss)]
+            let sr = self.shared.output_sample_rate_hz().max(1) as f32;
+            self.eq.configure(sr, eq_cfg.bands_db);
+            self.eq_enabled = eq_cfg.enabled;
+            self.last_eq_gen = current_gen;
         }
     }
 
@@ -50,6 +75,7 @@ impl AudioRenderer {
             {
                 chunk.commit_all();
             }
+            self.eq.reset();
             self.last_flush_gen = current_gen;
         }
     }
@@ -57,6 +83,7 @@ impl AudioRenderer {
     /// Renders interleaved `f32` audio samples directly into `output` (RT-safe).
     pub fn render_f32(&mut self, output: &mut [f32]) {
         self.drain_if_flushed();
+        self.sync_eq();
 
         if !self.shared.is_playing() {
             output.fill(0.0);
@@ -64,6 +91,7 @@ impl AudioRenderer {
         }
 
         let gain = self.shared.volume_gain();
+        let ch_count = self.output_channels.max(1);
         let to_read = self.consumer.slots().min(output.len());
         let mut written = 0_usize;
 
@@ -72,11 +100,25 @@ impl AudioRenderer {
         {
             let (first, second) = chunk.as_slices();
             for &sample in first {
-                output[written] = sample * gain;
+                let processed = if self.eq_enabled {
+                    self.eq
+                        .process_sample(written % ch_count, sample)
+                        .clamp(-1.0, 1.0)
+                } else {
+                    sample
+                };
+                output[written] = processed * gain;
                 written += 1;
             }
             for &sample in second {
-                output[written] = sample * gain;
+                let processed = if self.eq_enabled {
+                    self.eq
+                        .process_sample(written % ch_count, sample)
+                        .clamp(-1.0, 1.0)
+                } else {
+                    sample
+                };
+                output[written] = processed * gain;
                 written += 1;
             }
             chunk.commit_all();
@@ -103,6 +145,7 @@ impl AudioRenderer {
     /// Renders interleaved audio samples directly into any `cpal` sample format (RT-safe).
     pub fn render_sample<T: Sample + FromSample<f32>>(&mut self, output: &mut [T]) {
         self.drain_if_flushed();
+        self.sync_eq();
 
         if !self.shared.is_playing() {
             output.fill(T::from_sample(0.0_f32));
@@ -110,6 +153,7 @@ impl AudioRenderer {
         }
 
         let gain = self.shared.volume_gain();
+        let ch_count = self.output_channels.max(1);
         let to_read = self.consumer.slots().min(output.len());
         let mut written = 0_usize;
 
@@ -118,11 +162,25 @@ impl AudioRenderer {
         {
             let (first, second) = chunk.as_slices();
             for &sample in first {
-                output[written] = T::from_sample(sample * gain);
+                let processed = if self.eq_enabled {
+                    self.eq
+                        .process_sample(written % ch_count, sample)
+                        .clamp(-1.0, 1.0)
+                } else {
+                    sample
+                };
+                output[written] = T::from_sample(processed * gain);
                 written += 1;
             }
             for &sample in second {
-                output[written] = T::from_sample(sample * gain);
+                let processed = if self.eq_enabled {
+                    self.eq
+                        .process_sample(written % ch_count, sample)
+                        .clamp(-1.0, 1.0)
+                } else {
+                    sample
+                };
+                output[written] = T::from_sample(processed * gain);
                 written += 1;
             }
             chunk.commit_all();

@@ -14,31 +14,71 @@ pub enum PsyonicTheme {
     KanagawaWave,
     /// Catppuccin Latte light palette.
     CatppuccinLatte,
+    /// High-contrast cyan HUD theme.
+    StarkHud,
+    /// Minimal dark charcoal + cool silver palette.
+    VisionDark,
+    /// Deep midnight navy + sky accent palette.
+    VisionNavy,
 }
 
 impl PsyonicTheme {
     /// Returns all built-in themes in display order.
     #[must_use]
-    pub const fn all() -> [Self; 3] {
+    pub const fn all() -> [Self; 6] {
         [
             Self::CatppuccinMocha,
             Self::KanagawaWave,
             Self::CatppuccinLatte,
+            Self::StarkHud,
+            Self::VisionDark,
+            Self::VisionNavy,
         ]
+    }
+
+    /// Stable persistence identifier saved in `app_prefs`.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::CatppuccinMocha => "mocha",
+            Self::KanagawaWave => "kanagawa-wave",
+            Self::CatppuccinLatte => "latte",
+            Self::StarkHud => "stark-hud",
+            Self::VisionDark => "vision-dark",
+            Self::VisionNavy => "vision-navy",
+        }
+    }
+
+    /// Parses a persisted theme identifier.
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "mocha" => Some(Self::CatppuccinMocha),
+            "kanagawa-wave" => Some(Self::KanagawaWave),
+            "latte" => Some(Self::CatppuccinLatte),
+            "stark-hud" => Some(Self::StarkHud),
+            "vision-dark" => Some(Self::VisionDark),
+            "vision-navy" => Some(Self::VisionNavy),
+            _ => None,
+        }
     }
 
     /// Human-readable theme name shown in Settings and Login.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::KanagawaWave => "Kanagawa Wave",
             Self::CatppuccinMocha => "Catppuccin Mocha",
+            Self::KanagawaWave => "Kanagawa Wave",
             Self::CatppuccinLatte => "Catppuccin Latte",
+            Self::StarkHud => "Stark HUD",
+            Self::VisionDark => "Vision Dark",
+            Self::VisionNavy => "Vision Navy",
         }
     }
 
     /// Semantic color tokens matching upstream Psysonic CSS variables.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub const fn palette(self) -> Palette {
         match self {
             Self::KanagawaWave => Palette {
@@ -100,6 +140,66 @@ impl PsyonicTheme {
                 positive: hex(0x40_A0_2B),
                 warning: hex(0xDF_8E_1D),
                 danger: hex(0xD2_0F_39),
+            },
+            Self::StarkHud => Palette {
+                bg_app: hex(0x0B_12_18),
+                bg_sidebar: hex(0x08_0E_13),
+                bg_card: hex(0x10_1B_24),
+                bg_hover: hex(0x17_28_35),
+                bg_player: hex(0x06_0A_0E),
+                bg_deep: hex(0x08_0D_12),
+                accent: hex(0x38_BD_F8),
+                accent_dim: rgba(0x38, 0xBD, 0xF8, 0.16),
+                accent_2: hex(0x22_D3_EE),
+                text_primary: hex(0xE2_F1_F8),
+                text_secondary: hex(0x9C_C2_D4),
+                text_muted: hex(0x64_85_96),
+                text_on_accent: hex(0x06_10_18),
+                border: hex(0x1D_35_47),
+                border_subtle: hex(0x0014_2532),
+                positive: hex(0x34_D3_99),
+                warning: hex(0xFB_BF_24),
+                danger: hex(0xFB_71_85),
+            },
+            Self::VisionDark => Palette {
+                bg_app: hex(0x14_14_17),
+                bg_sidebar: hex(0x0F_0F_12),
+                bg_card: hex(0x1E_1E_23),
+                bg_hover: hex(0x29_29_30),
+                bg_player: hex(0x0B_0B_0D),
+                bg_deep: hex(0x11_11_14),
+                accent: hex(0xE4_E4_E7),
+                accent_dim: rgba(0xE4, 0xE4, 0xE7, 0.14),
+                accent_2: hex(0xA1_A1_AA),
+                text_primary: hex(0xF4_F4_F5),
+                text_secondary: hex(0xC4_C4_CC),
+                text_muted: hex(0x88_88_94),
+                text_on_accent: hex(0x11_11_14),
+                border: hex(0x2E_2E_36),
+                border_subtle: hex(0x22_22_28),
+                positive: hex(0x4A_DE_80),
+                warning: hex(0xFA_CC_15),
+                danger: hex(0xF8_71_71),
+            },
+            Self::VisionNavy => Palette {
+                bg_app: hex(0x0F_17_2A),
+                bg_sidebar: hex(0x0B_12_20),
+                bg_card: hex(0x17_22_3B),
+                bg_hover: hex(0x1F_2E_4F),
+                bg_player: hex(0x08_0D_18),
+                bg_deep: hex(0x0C_14_25),
+                accent: hex(0x60_A5_FA),
+                accent_dim: rgba(0x60, 0xA5, 0xFA, 0.18),
+                accent_2: hex(0x93_C5_FD),
+                text_primary: hex(0xE2_E8_F0),
+                text_secondary: hex(0xBD_C9_DC),
+                text_muted: hex(0x7F_92_AD),
+                text_on_accent: hex(0x08_0D_18),
+                border: hex(0x24_35_57),
+                border_subtle: hex(0x1A_27_42),
+                positive: hex(0x34_D3_99),
+                warning: hex(0xFB_BF_24),
+                danger: hex(0xF8_71_71),
             },
         }
     }
