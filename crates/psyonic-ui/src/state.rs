@@ -7,7 +7,7 @@ use iced::widget::image::Handle as ImageHandle;
 use psyonic_core::{
     Album, AlbumId, Artist, ArtistId, ConnectionStatus, CoverArtId, PlayQueue, PlaybackState,
     PlayerCommand, PlayerEvent, Playlist, PlaylistId, QueueItem, RepeatMode, SearchResults,
-    ServerProfile, SyncProgress, Track, TrackId, clamp_volume_percent,
+    ServerProfile, SyncPhase, SyncProgress, Track, TrackId, clamp_volume_percent,
 };
 
 use crate::UiShell;
@@ -78,6 +78,7 @@ pub enum UiEffect {
         password: String,
     },
     TriggerSync,
+    TriggerServerScan,
     LoadAllAlbums,
     LoadPlaylists,
     SelectArtist(ArtistId),
@@ -123,6 +124,8 @@ pub enum Message {
 
     // Library & search
     RefreshLibrary,
+    TriggerServerScan,
+    SyncStatusMessage(Option<String>),
     ArtistSelected(ArtistId),
     AlbumSelected(AlbumId),
     PlaylistSelected(PlaylistId),
@@ -185,6 +188,7 @@ pub struct AppState {
     pub connection: ConnectionStatus,
     pub server_form: ServerForm,
     pub sync_progress: SyncProgress,
+    pub sync_status_message: Option<String>,
     pub artists: Vec<Artist>,
     pub selected_artist: Option<ArtistId>,
     pub all_albums: Vec<Album>,
@@ -234,6 +238,7 @@ impl AppState {
             connection: ConnectionStatus::Disconnected,
             server_form: ServerForm::default(),
             sync_progress: SyncProgress::default(),
+            sync_status_message: None,
             artists: Vec::new(),
             selected_artist: None,
             all_albums: Vec::new(),
@@ -407,7 +412,18 @@ impl AppState {
             }
             Message::RefreshLibrary => {
                 self.error_banner = None;
+                self.sync_progress.phase = SyncPhase::FetchingArtists;
+                self.sync_status_message = Some(String::from("Syncing library…"));
                 effects.push(UiEffect::TriggerSync);
+            }
+            Message::TriggerServerScan => {
+                self.error_banner = None;
+                self.sync_progress.phase = SyncPhase::FetchingArtists;
+                self.sync_status_message = Some(String::from("Triggering Navidrome server scan…"));
+                effects.push(UiEffect::TriggerServerScan);
+            }
+            Message::SyncStatusMessage(msg) => {
+                self.sync_status_message = msg;
             }
             Message::PlaylistSelected(id) => {
                 self.selected_playlist = Some(id.clone());

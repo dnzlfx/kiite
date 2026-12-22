@@ -10,7 +10,9 @@ use iced::widget::{
     Column, Row, Space, button, container, image, scrollable, slider, text, text_input,
 };
 use iced::{Alignment, ContentFit, Element, Length};
-use psyonic_core::{Album, ConnectionStatus, CoverArtId, PlaybackState, RepeatMode, Track};
+use psyonic_core::{
+    Album, ConnectionStatus, CoverArtId, PlaybackState, RepeatMode, SyncPhase, Track,
+};
 
 use crate::icons;
 use crate::state::{AppState, Message, NavSection, QueueTab};
@@ -476,6 +478,11 @@ fn topbar(state: &AppState, p: Palette) -> Element<'_, Message> {
             .style(move |_| status_dot_style(dot_color)),
         )
         .push(text(server_label).size(12).color(p.text_secondary))
+        .push(if is_syncing(&state.sync_progress.phase) {
+            format_pill(String::from("Syncing…"), p)
+        } else {
+            Space::new().width(Length::Fixed(0.0)).into()
+        })
         .push(
             button(icons::icon(icons::REFRESH, 15.0, p.text_secondary))
                 .on_press(Message::RefreshLibrary)
@@ -574,7 +581,7 @@ fn main_content(state: &AppState, p: Palette) -> Element<'_, Message> {
 /// Mainstage (`screenshot1.png`): Hero spotlight banner + horizontal album rails + Discover Songs.
 fn mainstage_view(state: &AppState, p: Palette) -> Element<'_, Message> {
     if state.all_albums.is_empty() && state.recent_albums.is_empty() {
-        return empty_library_state(p);
+        return empty_library_state(state, p);
     }
 
     let mut page = Column::new().spacing(26);
@@ -624,42 +631,87 @@ fn mainstage_view(state: &AppState, p: Palette) -> Element<'_, Message> {
     page.into()
 }
 
-fn empty_library_state<'a>(p: Palette) -> Element<'a, Message> {
-    container(
-        Column::new()
-            .spacing(12)
-            .align_x(Alignment::Center)
-            .push(icons::icon(icons::DISC, 48.0, p.text_muted))
-            .push(
-                text("Your music library is empty")
-                    .size(20)
-                    .color(p.text_primary),
+const fn is_syncing(phase: &SyncPhase) -> bool {
+    matches!(
+        phase,
+        SyncPhase::FetchingArtists
+            | SyncPhase::FetchingAlbums
+            | SyncPhase::FetchingTracks
+            | SyncPhase::Indexing
+    )
+}
+
+fn empty_library_state<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
+    let syncing = is_syncing(&state.sync_progress.phase);
+    let mut actions = Row::new()
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .push(
+            button(
+                Row::new()
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                    .push(icons::icon(icons::REFRESH, 14.0, p.text_on_accent))
+                    .push(
+                        text(if syncing {
+                            "Syncing…"
+                        } else {
+                            "Sync Library"
+                        })
+                        .size(13),
+                    ),
             )
-            .push(
-                text(
-                    "Add music to your Navidrome server and press Sync to populate your Mainstage.",
-                )
+            .on_press(Message::RefreshLibrary)
+            .padding([10, 22])
+            .style(primary_pill_button(p)),
+        )
+        .push(
+            button(text("Scan Server").size(13))
+                .on_press(Message::TriggerServerScan)
+                .padding([10, 18])
+                .style(secondary_pill_button(p)),
+        );
+
+    if !state.playlists.is_empty() {
+        actions = actions.push(
+            button(text(format!("View Playlists ({})", state.playlists.len())).size(13))
+                .on_press(Message::SelectSection(NavSection::Playlists))
+                .padding([10, 18])
+                .style(secondary_pill_button(p)),
+        );
+    }
+
+    let mut content = Column::new()
+        .spacing(12)
+        .align_x(Alignment::Center)
+        .push(icons::icon(icons::DISC, 48.0, p.text_muted))
+        .push(
+            text("Your music library is empty")
+                .size(20)
+                .color(p.text_primary),
+        )
+        .push(
+            text("Add music to your Navidrome server and press Sync to populate your Mainstage.")
                 .size(13)
                 .color(p.text_muted),
-            )
-            .push(Space::new().height(Length::Fixed(6.0)))
-            .push(
-                button(
-                    Row::new()
-                        .spacing(8)
-                        .align_y(Alignment::Center)
-                        .push(icons::icon(icons::REFRESH, 14.0, p.text_on_accent))
-                        .push(text("Sync Library").size(13)),
-                )
-                .on_press(Message::RefreshLibrary)
-                .padding([10, 22])
-                .style(primary_pill_button(p)),
-            ),
-    )
-    .width(Length::Fill)
-    .padding([90, 24])
-    .center_x(Length::Fill)
-    .into()
+        )
+        .push(Space::new().height(Length::Fixed(6.0)))
+        .push(actions);
+
+    if let Some(ref status_msg) = state.sync_status_message {
+        content = content.push(Space::new().height(Length::Fixed(8.0))).push(
+            container(text(status_msg).size(12).color(p.text_secondary))
+                .padding([12, 16])
+                .max_width(620.0)
+                .style(move |_| card_surface(p)),
+        );
+    }
+
+    container(content)
+        .width(Length::Fill)
+        .padding([90, 24])
+        .center_x(Length::Fill)
+        .into()
 }
 
 fn hero_banner<'a>(

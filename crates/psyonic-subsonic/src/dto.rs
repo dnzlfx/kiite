@@ -15,6 +15,15 @@ pub struct MusicFolder {
     pub name: String,
 }
 
+/// Scanner status returned by `getScanStatus.view` and `startScan.view`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ScanStatus {
+    pub scanning: bool,
+    pub count: u64,
+    pub folder_count: u64,
+    pub error: Option<String>,
+}
+
 /// A single timestamped lyric line returned by `OpenSubsonic` `getLyricsBySongId`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncedLyricLine {
@@ -154,6 +163,50 @@ impl ExtensionsPayload {
             }
         }
     }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ScanStatusPayload {
+    #[serde(default)]
+    pub scan_status: Option<ScanStatusDto>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ScanStatusDto {
+    #[serde(default)]
+    pub scanning: bool,
+    #[serde(default)]
+    pub count: u64,
+    #[serde(default)]
+    pub folder_count: u64,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl ScanStatusDto {
+    pub fn into_domain(self) -> ScanStatus {
+        ScanStatus {
+            scanning: self.scanning,
+            count: self.count,
+            folder_count: self.folder_count,
+            error: self.error,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RandomSongsPayload {
+    #[serde(default)]
+    pub random_songs: Option<SongsContainer>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct SongsContainer {
+    #[serde(default)]
+    pub song: Vec<TrackDto>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -776,6 +829,54 @@ mod tests {
         assert_eq!(folders[0].name, "Music");
         assert_eq!(folders[1].id, "2");
         assert_eq!(folders[1].name, "Lossless");
+        Ok(())
+    }
+
+    #[test]
+    fn parses_scan_status_and_random_songs() -> Result<(), SubsonicError> {
+        let scan_json = br#"{
+            "subsonic-response": {
+                "status": "ok",
+                "version": "1.16.1",
+                "scanStatus": {
+                    "scanning": true,
+                    "count": 420,
+                    "folderCount": 12,
+                    "error": ""
+                }
+            }
+        }"#;
+        let (_, payload) = parse_envelope::<ScanStatusPayload>(scan_json)?;
+        let Some(status) = payload.and_then(|p| p.scan_status) else {
+            panic!("expected scanStatus");
+        };
+        let status = status.into_domain();
+        assert!(status.scanning);
+        assert_eq!(status.count, 420);
+        assert_eq!(status.folder_count, 12);
+
+        let random_json = br#"{
+            "subsonic-response": {
+                "status": "ok",
+                "version": "1.16.1",
+                "randomSongs": {
+                    "song": [{
+                        "id": "trk-r1",
+                        "title": "Roygbiv",
+                        "artist": "Boards of Canada",
+                        "duration": 151
+                    }]
+                }
+            }
+        }"#;
+        let (_, payload) = parse_envelope::<RandomSongsPayload>(random_json)?;
+        let songs: Vec<Track> = payload
+            .and_then(|p| p.random_songs)
+            .map(|c| c.song.into_iter().map(TrackDto::into_core).collect())
+            .unwrap_or_default();
+        assert_eq!(songs.len(), 1);
+        assert_eq!(songs[0].title, "Roygbiv");
+        assert_eq!(songs[0].duration_ms, 151_000);
         Ok(())
     }
 }

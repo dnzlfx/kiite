@@ -17,7 +17,7 @@ use psyonic_core::TrackId;
 
 pub use auth::{AuthParams, CLIENT_NAME, Credentials, SUBSONIC_API_VERSION};
 pub use client::SubsonicHttpClient;
-pub use dto::{AlbumListType, Lyrics, MusicFolder, SyncedLyricLine};
+pub use dto::{AlbumListType, Lyrics, MusicFolder, ScanStatus, SyncedLyricLine};
 pub use error::SubsonicError;
 pub use range::{
     ContentRange, DEFAULT_CHUNK_SIZE, DEFAULT_MAX_CACHED_CHUNKS, HttpRangeReader, RangeChunk,

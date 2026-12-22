@@ -15,8 +15,9 @@ use crate::SubsonicClient;
 use crate::auth::{AuthParams, Credentials};
 use crate::dto::{
     AlbumList2Payload, AlbumListType, ArtistsPayload, EmptyPayload, ExtensionsPayload, Lyrics,
-    LyricsListPayload, MusicFolder, MusicFoldersPayload, PlaylistsPayload, Search3Payload,
-    SingleAlbumPayload, SingleArtistPayload, SinglePlaylistPayload, parse_envelope,
+    LyricsListPayload, MusicFolder, MusicFoldersPayload, PlaylistsPayload, RandomSongsPayload,
+    ScanStatus, ScanStatusPayload, Search3Payload, SingleAlbumPayload, SingleArtistPayload,
+    SinglePlaylistPayload, parse_envelope,
 };
 use crate::error::SubsonicError;
 use crate::range::{
@@ -174,6 +175,63 @@ impl SubsonicHttpClient {
                     .collect()
             })
             .unwrap_or_default())
+    }
+
+    /// Queries the server's library scan status (`getScanStatus.view`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsonicError`] on transport, API, or decode failure.
+    pub async fn get_scan_status(&self) -> Result<ScanStatus, SubsonicError> {
+        let (_, payload) = self
+            .get_json::<ScanStatusPayload>("getScanStatus.view", &[])
+            .await?;
+        Ok(payload
+            .and_then(|p| p.scan_status)
+            .map(crate::dto::ScanStatusDto::into_domain)
+            .unwrap_or_default())
+    }
+
+    /// Triggers an on-demand library scan on the server (`startScan.view`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsonicError`] on transport, API, or decode failure.
+    pub async fn start_scan(&self) -> Result<ScanStatus, SubsonicError> {
+        let (_, payload) = self
+            .get_json::<ScanStatusPayload>("startScan.view", &[])
+            .await?;
+        Ok(payload
+            .and_then(|p| p.scan_status)
+            .map(crate::dto::ScanStatusDto::into_domain)
+            .unwrap_or_default())
+    }
+
+    /// Fetches random songs across the library (`getRandomSongs.view`).
+    ///
+    /// Returns `Ok(Vec::new())` when the server responds with Subsonic code `70`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsonicError`] on transport, API, or decode failure.
+    pub async fn get_random_songs(&self, size: u32) -> Result<Vec<Track>, SubsonicError> {
+        let size_s = size.to_string();
+        match self
+            .get_json::<RandomSongsPayload>("getRandomSongs.view", &[("size", size_s.as_str())])
+            .await
+        {
+            Ok((_, payload)) => Ok(payload
+                .and_then(|p| p.random_songs)
+                .map(|c| {
+                    c.song
+                        .into_iter()
+                        .map(crate::dto::TrackDto::into_core)
+                        .collect()
+                })
+                .unwrap_or_default()),
+            Err(SubsonicError::Api { code: 70, .. }) => Ok(Vec::new()),
+            Err(err) => Err(err),
+        }
     }
 
     /// Fetches all indexed artists (`getArtists.view`).

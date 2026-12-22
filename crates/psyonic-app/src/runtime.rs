@@ -118,6 +118,7 @@ impl AppRuntime {
                 let cached_albums = rt.store.list_albums(&profile.id, None).unwrap_or_default();
                 let cached_tracks = rt.store.list_tracks(&profile.id, 500).unwrap_or_default();
                 let cached_playlists = rt.store.list_playlists(&profile.id).unwrap_or_default();
+                let needs_initial_sync = cached_artists.is_empty() && cached_albums.is_empty();
                 let mut msgs = vec![
                     Message::ProfileLoaded(profile.clone()),
                     Message::ArtistsLoaded(cached_artists),
@@ -155,6 +156,9 @@ impl AppRuntime {
                                     ));
                                     msgs.push(Message::RecentAlbumsLoaded(recent));
                                     msgs.push(Message::DiscoverAlbumsLoaded(discover));
+                                    if needs_initial_sync {
+                                        msgs.push(Message::RefreshLibrary);
+                                    }
                                 }
                                 Err(err) if err.is_auth_error() => {
                                     msgs.push(Message::ConnectionUpdated(
@@ -196,6 +200,7 @@ impl AppRuntime {
                 password,
             } => self.connect_and_save(name, base_url, username, password),
             UiEffect::TriggerSync => self.sync_library(),
+            UiEffect::TriggerServerScan => self.start_server_scan(),
             UiEffect::LoadAllAlbums => self.load_all_albums(),
             UiEffect::LoadPlaylists => self.load_playlists(),
             UiEffect::SelectArtist(artist_id) => self.load_albums(artist_id),
@@ -365,29 +370,98 @@ impl AppRuntime {
         .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
     }
 
+    fn start_server_scan(&self) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) else {
+                    return vec![Message::SyncStatusMessage(Some(String::from(
+                        "Connect to a server in Settings before scanning.",
+                    )))];
+                };
+                match client.start_scan().await {
+                    Ok(status) => {
+                        eprintln!(
+                            "[psyonic scan] scanning={} count={} folders={}",
+                            status.scanning, status.count, status.folder_count
+                        );
+                        let msg = if status.scanning {
+                            format!(
+                                "Navidrome scan running ({} files indexed so far)…",
+                                status.count
+                            )
+                        } else {
+                            format!("Navidrome scan finished ({} files).", status.count)
+                        };
+                        vec![
+                            Message::SyncStatusMessage(Some(msg)),
+                            Message::RefreshLibrary,
+                        ]
+                    }
+                    Err(err) => {
+                        eprintln!("[psyonic scan] error: {err}");
+                        vec![
+                            Message::SyncUpdated(SyncProgress {
+                                phase: SyncPhase::Failed(err.to_string()),
+                                processed: 0,
+                                total: None,
+                            }),
+                            Message::SyncStatusMessage(Some(format!("Server scan failed: {err}"))),
+                        ]
+                    }
+                }
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
     #[allow(clippy::too_many_lines)]
     fn sync_library(&self) -> Task<Message> {
         let rt = self.clone();
         Task::perform(
             async move {
                 let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) else {
-                    return vec![Message::BannerError(Some(String::from(
-                        "Connect to a server in Settings before syncing.",
-                    )))];
+                    return vec![
+                        Message::SyncUpdated(SyncProgress {
+                            phase: SyncPhase::Failed(String::from("Not connected")),
+                            processed: 0,
+                            total: None,
+                        }),
+                        Message::SyncStatusMessage(Some(String::from(
+                            "Connect to a server in Settings before syncing.",
+                        ))),
+                        Message::BannerError(Some(String::from(
+                            "Connect to a server in Settings before syncing.",
+                        ))),
+                    ];
                 };
                 let server_id = client.profile().id.clone();
+                let server_name = client.profile().name.clone();
+                let username = client.profile().username.clone();
 
-                let folders = client.get_music_folders().await.unwrap_or_default();
+                let folders = match client.get_music_folders().await {
+                    Ok(f) => f,
+                    Err(err) => {
+                        eprintln!("[psyonic sync] getMusicFolders error: {err}");
+                        Vec::new()
+                    }
+                };
+                let scan_status = client.get_scan_status().await.ok();
+                let scan_count = scan_status.as_ref().map_or(0, |s| s.count);
+                let is_scanning = scan_status.as_ref().is_some_and(|s| s.scanning);
 
                 let mut artists = match client.get_artists().await {
                     Ok(a) => a,
                     Err(err) => {
+                        eprintln!("[psyonic sync] getArtists error: {err}");
                         return vec![
                             Message::SyncUpdated(SyncProgress {
                                 phase: SyncPhase::Failed(err.to_string()),
                                 processed: 0,
                                 total: None,
                             }),
+                            Message::SyncStatusMessage(Some(format!("Sync failed: {err}"))),
                             Message::BannerError(Some(err.to_string())),
                         ];
                     }
@@ -424,12 +498,14 @@ impl AppRuntime {
                             offset = offset.saturating_add(count);
                         }
                         Err(err) => {
+                            eprintln!("[psyonic sync] getAlbumList2 error: {err}");
                             return vec![
                                 Message::SyncUpdated(SyncProgress {
                                     phase: SyncPhase::Failed(err.to_string()),
                                     processed: 0,
                                     total: None,
                                 }),
+                                Message::SyncStatusMessage(Some(format!("Sync failed: {err}"))),
                                 Message::BannerError(Some(err.to_string())),
                             ];
                         }
@@ -478,6 +554,37 @@ impl AppRuntime {
                     .unwrap_or_default();
 
                 let mut tracks = Vec::new();
+                let mut seen_tracks = std::collections::HashSet::new();
+
+                if albums.is_empty() && artists.is_empty() {
+                    let mut seen_artists = std::collections::HashSet::new();
+                    let mut seen_albums = std::collections::HashSet::new();
+                    if let Ok(found) = client.search3("", 200, 200, 500).await {
+                        for artist in found.artists {
+                            if seen_artists.insert(artist.id.clone()) {
+                                artists.push(artist);
+                            }
+                        }
+                        for album in found.albums {
+                            if seen_albums.insert(album.id.clone()) {
+                                albums.push(album);
+                            }
+                        }
+                        for track in found.tracks {
+                            if seen_tracks.insert(track.id.clone()) {
+                                tracks.push(track);
+                            }
+                        }
+                    }
+                    if let Ok(random_songs) = client.get_random_songs(500).await {
+                        for track in random_songs {
+                            if seen_tracks.insert(track.id.clone()) {
+                                tracks.push(track);
+                            }
+                        }
+                    }
+                }
+
                 for chunk in albums.chunks(SYNC_ALBUM_CONCURRENCY) {
                     let mut join_set = tokio::task::JoinSet::new();
                     for album in chunk {
@@ -487,19 +594,76 @@ impl AppRuntime {
                     }
                     while let Some(res) = join_set.join_next().await {
                         if let Ok(Ok((_, album_tracks))) = res {
-                            tracks.extend(album_tracks);
+                            for track in album_tracks {
+                                if seen_tracks.insert(track.id.clone()) {
+                                    tracks.push(track);
+                                }
+                            }
                         }
                     }
                 }
 
                 let playlists = client.get_playlists().await.unwrap_or_default();
+                let mut playlist_entries = Vec::with_capacity(playlists.len());
+                let mut playlist_track_total = 0_usize;
                 for pl in &playlists {
                     if let Ok((_, pl_tracks)) = client.get_playlist(&pl.id).await {
                         let track_ids: Vec<TrackId> =
                             pl_tracks.iter().map(|t| t.id.clone()).collect();
-                        let _ = rt.store.upsert_playlist(&server_id, pl, &track_ids);
+                        playlist_track_total += track_ids.len();
+                        for track in pl_tracks {
+                            if seen_tracks.insert(track.id.clone()) {
+                                tracks.push(track);
+                            }
+                        }
+                        playlist_entries.push((pl, track_ids));
                     }
                 }
+
+                let folder_names = folders
+                    .iter()
+                    .map(|f| f.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                eprintln!(
+                    "[psyonic sync] server={server_name} user={username} folders={} \
+                     scan_count={scan_count} scanning={is_scanning} artists={} albums={} \
+                     tracks={} playlists={} playlist_tracks={playlist_track_total}",
+                    folders.len(),
+                    artists.len(),
+                    albums.len(),
+                    tracks.len(),
+                    playlists.len(),
+                );
+
+                let status_message =
+                    if !artists.is_empty() || !albums.is_empty() || !tracks.is_empty() {
+                        format!(
+                            "Synced {} artists · {} albums · {} tracks · {} playlists",
+                            artists.len(),
+                            albums.len(),
+                            tracks.len(),
+                            playlists.len()
+                        )
+                    } else if folders.is_empty() {
+                        format!(
+                            "Navidrome returned 0 accessible libraries for user '{username}' \
+                         (server scan count: {scan_count}, playlists: {}). In Navidrome Web UI, \
+                         open Settings → Users → '{username}' and assign your music library.",
+                            playlists.len()
+                        )
+                    } else if scan_count == 0 {
+                        format!(
+                            "Navidrome reports 0 scanned files in {folder_names}. \
+                         Click 'Scan Server' or verify the music folder path in Navidrome."
+                        )
+                    } else {
+                        format!(
+                            "Synced 0 artists, 0 albums, 0 tracks (folders: {folder_names}, \
+                         server files: {scan_count}, playlists: {}).",
+                            playlists.len()
+                        )
+                    };
 
                 let now = now_unix_secs();
                 match rt
@@ -507,6 +671,9 @@ impl AppRuntime {
                     .replace_server_library(&server_id, &artists, &albums, &tracks, now)
                 {
                     Ok(snap) => {
+                        for (pl, track_ids) in &playlist_entries {
+                            let _ = rt.store.upsert_playlist(&server_id, pl, track_ids);
+                        }
                         let ui_tracks: Vec<Track> = tracks.into_iter().take(500).collect();
                         vec![
                             Message::ArtistsLoaded(artists),
@@ -515,6 +682,7 @@ impl AppRuntime {
                             Message::DiscoverAlbumsLoaded(discover_albums),
                             Message::AllTracksLoaded(ui_tracks),
                             Message::PlaylistsLoaded(playlists),
+                            Message::SyncStatusMessage(Some(status_message)),
                             Message::SyncUpdated(SyncProgress {
                                 phase: SyncPhase::Completed,
                                 processed: snap.track_count,
@@ -528,6 +696,7 @@ impl AppRuntime {
                             processed: 0,
                             total: None,
                         }),
+                        Message::SyncStatusMessage(Some(format!("Database error: {err}"))),
                         Message::BannerError(Some(err.to_string())),
                     ],
                 }
