@@ -1,0 +1,24 @@
+[package]
+name = "psyonic-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "psyonic"
+path = "src/main.rs"
+
+[dependencies]
+psyonic-core.workspace = true
+psyonic-subsonic.workspace = true
+psyonic-storage.workspace = true
+psyonic-audio.workspace = true
+psyonic-desktop.workspace = true
+psyonic-ui.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+iced = { version = "0.14", features = ["tokio", "image"] }
+directories = "6"
+
+[lints]
+workspace = true

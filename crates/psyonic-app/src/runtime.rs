@@ -1,0 +1,587 @@
+//! Application runtime wiring all 6 domain crates together via `psyonic-core`.
+
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use iced::Task;
+use psyonic_audio::{AudioEngine, MediaInput, PlaybackEngine, StreamMediaSource};
+use psyonic_core::{
+    AlbumId, ArtistId, ConnectionStatus, CoverArtId, PlayerCommand, PlayerEvent, ServerId,
+    ServerProfile, SyncPhase, SyncProgress, Track,
+};
+use psyonic_desktop::{
+    CredentialStore, DesktopBridge, MprisStateBridge, NowPlayingMetadata, OsKeyringStore,
+    SecretPassword,
+};
+use psyonic_storage::{CoverArtDiskCache, OfflineAudioCache, SqliteLibraryStore};
+use psyonic_subsonic::{AlbumListType, Credentials, RangeStreamConfig, SubsonicHttpClient};
+use psyonic_ui::{Message, UiEffect};
+
+use crate::paths::AppPaths;
+
+const DEFAULT_COVER_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
+const DEFAULT_SERVER_ID: &str = "primary";
+const SYNC_PAGE_SIZE: u32 = 500;
+
+/// Orchestrates `subsonic`, `storage`, `audio`, and `desktop` crates on behalf of `psyonic-ui`.
+#[derive(Clone)]
+pub struct AppRuntime {
+    tokio_rt: Arc<tokio::runtime::Runtime>,
+    store: Arc<SqliteLibraryStore>,
+    cover_cache: Arc<CoverArtDiskCache>,
+    offline_cache: Arc<OfflineAudioCache>,
+    credentials: Arc<dyn CredentialStore>,
+    active_server: Arc<RwLock<Option<ServerProfile>>>,
+    subsonic: Arc<RwLock<Option<SubsonicHttpClient>>>,
+    audio: Arc<Mutex<Option<PlaybackEngine>>>,
+    mpris_bridge: Arc<Mutex<MprisStateBridge>>,
+    mpris_cmd_rx: Arc<Mutex<Receiver<PlayerCommand>>>,
+    #[cfg(target_os = "linux")]
+    mpris_server: Arc<tokio::sync::Mutex<Option<psyonic_desktop::MprisServerHandle>>>,
+}
+
+impl AppRuntime {
+    /// Initializes storage, keyring, audio engine (best-effort if headless), and `MPRIS`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error string if the `Tokio` runtime or local `SQLite` database cannot start.
+    pub fn new(paths: &AppPaths) -> Result<Self, String> {
+        let tokio_rt = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .map_err(|err| format!("failed to start async runtime: {err}"))?,
+        );
+
+        let store = Arc::new(
+            SqliteLibraryStore::open(&paths.library_db)
+                .map_err(|err| format!("failed to open library database: {err}"))?,
+        );
+        let cover_cache = Arc::new(CoverArtDiskCache::new(
+            &paths.cover_cache_dir,
+            DEFAULT_COVER_CACHE_MAX_BYTES,
+        ));
+        let offline_cache = Arc::new(OfflineAudioCache::new(&paths.offline_audio_dir));
+        let credentials: Arc<dyn CredentialStore> = Arc::new(OsKeyringStore::new());
+
+        let audio_engine = PlaybackEngine::new_with_cpal(48_000 * 3 / 2).ok();
+        let (mpris_tx, mpris_rx) = std::sync::mpsc::sync_channel(64);
+        let mpris_bridge_inner = MprisStateBridge::new(mpris_tx);
+
+        #[cfg(target_os = "linux")]
+        let mpris_server = Arc::new(tokio::sync::Mutex::new(None));
+        #[cfg(target_os = "linux")]
+        {
+            let server_slot = Arc::clone(&mpris_server);
+            let bridge_clone = mpris_bridge_inner.clone();
+            tokio_rt.spawn(async move {
+                if let Ok(handle) = psyonic_desktop::MprisServerHandle::start(bridge_clone).await {
+                    let mut guard = server_slot.lock().await;
+                    *guard = Some(handle);
+                }
+            });
+        }
+
+        Ok(Self {
+            tokio_rt,
+            store,
+            cover_cache,
+            offline_cache,
+            credentials,
+            active_server: Arc::new(RwLock::new(None)),
+            subsonic: Arc::new(RwLock::new(None)),
+            audio: Arc::new(Mutex::new(audio_engine)),
+            mpris_bridge: Arc::new(Mutex::new(mpris_bridge_inner)),
+            mpris_cmd_rx: Arc::new(Mutex::new(mpris_rx)),
+            #[cfg(target_os = "linux")]
+            mpris_server,
+        })
+    }
+
+    /// Loads saved server profile + cached library artists on startup and reconnects in background.
+    pub fn boot_task(&self) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let servers = rt.store.list_servers().unwrap_or_default();
+                let Some(profile) = servers.into_iter().next() else {
+                    return vec![Message::ConnectionUpdated(ConnectionStatus::Disconnected)];
+                };
+
+                if let Ok(mut guard) = rt.active_server.write() {
+                    *guard = Some(profile.clone());
+                }
+                let cached_artists = rt.store.list_artists(&profile.id).unwrap_or_default();
+                let mut msgs = vec![
+                    Message::ProfileLoaded(profile.clone()),
+                    Message::ArtistsLoaded(cached_artists),
+                ];
+
+                match rt.credentials.load_password(&profile.id, &profile.username) {
+                    Ok(Some(secret)) => {
+                        match Credentials::new(&profile.username, secret.expose_secret())
+                            .and_then(|c| SubsonicHttpClient::new(profile.clone(), c))
+                        {
+                            Ok(client) => match client.ping().await {
+                                Ok(_) => {
+                                    if let Ok(mut guard) = rt.subsonic.write() {
+                                        *guard = Some(client);
+                                    }
+                                    msgs.push(Message::ConnectionUpdated(
+                                        ConnectionStatus::Connected,
+                                    ));
+                                }
+                                Err(err) if err.is_auth_error() => {
+                                    msgs.push(Message::ConnectionUpdated(
+                                        ConnectionStatus::AuthFailed,
+                                    ));
+                                }
+                                Err(err) => {
+                                    msgs.push(Message::ConnectionUpdated(
+                                        ConnectionStatus::Unreachable(err.to_string()),
+                                    ));
+                                }
+                            },
+                            Err(err) => {
+                                msgs.push(Message::BannerError(Some(err.to_string())));
+                            }
+                        }
+                    }
+                    Ok(None) => {
+                        msgs.push(Message::ConnectionUpdated(ConnectionStatus::AuthFailed));
+                    }
+                    Err(err) => {
+                        msgs.push(Message::BannerError(Some(err.to_string())));
+                    }
+                }
+                msgs
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    /// Executes a [`UiEffect`] emitted by `psyonic-ui` off the UI thread.
+    pub fn execute_effect(&self, effect: UiEffect) -> Task<Message> {
+        match effect {
+            UiEffect::ConnectAndSave {
+                name,
+                base_url,
+                username,
+                password,
+            } => self.connect_and_save(name, base_url, username, password),
+            UiEffect::TriggerSync => self.sync_library(),
+            UiEffect::SelectArtist(artist_id) => self.load_albums(artist_id),
+            UiEffect::SelectAlbum(album_id) => self.load_album_tracks(album_id),
+            UiEffect::SearchLibrary(query) => self.search_library(query),
+            UiEffect::PlayTrackNow(track) => self.play_track(track),
+            UiEffect::DispatchPlayerCommand(cmd) => self.dispatch_player_command(cmd),
+            UiEffect::LoadCoverArt(cover_id) => self.load_cover_art(cover_id),
+        }
+    }
+
+    /// Polls playback engine events, active position, and incoming `MPRIS` commands.
+    #[must_use]
+    pub fn poll_tick(&self) -> Vec<Message> {
+        let mut msgs = Vec::new();
+        let mut changed = false;
+
+        if let Ok(mut guard) = self.audio.lock()
+            && let Some(engine) = guard.as_mut()
+        {
+            for event in engine.drain_events() {
+                if let Ok(mut bridge) = self.mpris_bridge.lock() {
+                    bridge.on_player_event(&event);
+                }
+                msgs.push(Message::PlayerEventReceived(event));
+                changed = true;
+            }
+            let pos = engine.position_ms();
+            let pos_evt = PlayerEvent::PositionMs(pos);
+            if let Ok(mut bridge) = self.mpris_bridge.lock() {
+                bridge.on_player_event(&pos_evt);
+            }
+            msgs.push(Message::PlayerEventReceived(pos_evt));
+        }
+
+        if let Ok(rx) = self.mpris_cmd_rx.lock() {
+            while let Ok(cmd) = rx.try_recv() {
+                msgs.push(match cmd {
+                    PlayerCommand::TogglePlayPause | PlayerCommand::Resume => {
+                        Message::TogglePlayPause
+                    }
+                    PlayerCommand::Pause | PlayerCommand::Stop => Message::Stop,
+                    PlayerCommand::NextTrack => Message::NextTrack,
+                    PlayerCommand::PreviousTrack => Message::PreviousTrack,
+                    PlayerCommand::SeekMs(ms) => Message::SeekToMs(ms),
+                    PlayerCommand::SetVolumePercent(vol) => Message::VolumeChanged(vol),
+                    PlayerCommand::SetRepeatMode(_) => Message::CycleRepeatMode,
+                    PlayerCommand::SetShuffle(_) => Message::ToggleShuffle,
+                    PlayerCommand::PlayTrack(id) => Message::PlayTrack(id),
+                });
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        if changed {
+            let server = Arc::clone(&self.mpris_server);
+            self.tokio_rt.spawn(async move {
+                let guard = server.lock().await;
+                if let Some(handle) = guard.as_ref() {
+                    let _ = handle.notify_player_properties_changed().await;
+                }
+            });
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = changed;
+
+        msgs
+    }
+
+    fn connect_and_save(
+        &self,
+        name: String,
+        base_url: String,
+        username: String,
+        password: String,
+    ) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let profile = match ServerProfile::new(
+                    ServerId::new(DEFAULT_SERVER_ID),
+                    name,
+                    base_url,
+                    &username,
+                ) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        return vec![
+                            Message::ConnectionUpdated(ConnectionStatus::Disconnected),
+                            Message::BannerError(Some(err.to_string())),
+                        ];
+                    }
+                };
+                let secret = match SecretPassword::new(password) {
+                    Ok(s) => s,
+                    Err(err) => {
+                        return vec![
+                            Message::ConnectionUpdated(ConnectionStatus::Disconnected),
+                            Message::BannerError(Some(err.to_string())),
+                        ];
+                    }
+                };
+                let client = match Credentials::new(&username, secret.expose_secret())
+                    .and_then(|c| SubsonicHttpClient::new(profile.clone(), c))
+                {
+                    Ok(c) => c,
+                    Err(err) => {
+                        return vec![
+                            Message::ConnectionUpdated(ConnectionStatus::Disconnected),
+                            Message::BannerError(Some(err.to_string())),
+                        ];
+                    }
+                };
+
+                if let Err(err) = client.ping().await {
+                    let status = if err.is_auth_error() {
+                        ConnectionStatus::AuthFailed
+                    } else {
+                        ConnectionStatus::Unreachable(err.to_string())
+                    };
+                    return vec![
+                        Message::ConnectionUpdated(status),
+                        Message::BannerError(Some(err.to_string())),
+                    ];
+                }
+
+                if let Err(err) =
+                    rt.credentials
+                        .store_password(&profile.id, &profile.username, &secret)
+                {
+                    return vec![
+                        Message::ConnectionUpdated(ConnectionStatus::Disconnected),
+                        Message::BannerError(Some(format!(
+                            "Connected, but could not save credentials in OS keyring: {err}"
+                        ))),
+                    ];
+                }
+                if let Err(err) = rt.store.upsert_server(&profile) {
+                    return vec![Message::BannerError(Some(err.to_string()))];
+                }
+                if let Ok(mut guard) = rt.active_server.write() {
+                    *guard = Some(profile.clone());
+                }
+                if let Ok(mut guard) = rt.subsonic.write() {
+                    *guard = Some(client);
+                }
+
+                vec![
+                    Message::ProfileLoaded(profile),
+                    Message::ConnectionUpdated(ConnectionStatus::Connected),
+                    Message::RefreshLibrary,
+                ]
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn sync_library(&self) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) else {
+                    return vec![Message::BannerError(Some(String::from(
+                        "Connect to a server in Settings before syncing.",
+                    )))];
+                };
+                let server_id = client.profile().id.clone();
+
+                let artists = match client.get_artists().await {
+                    Ok(a) => a,
+                    Err(err) => {
+                        return vec![
+                            Message::SyncUpdated(SyncProgress {
+                                phase: SyncPhase::Failed(err.to_string()),
+                                processed: 0,
+                                total: None,
+                            }),
+                            Message::BannerError(Some(err.to_string())),
+                        ];
+                    }
+                };
+
+                let mut albums = Vec::new();
+                let mut offset = 0_u32;
+                loop {
+                    match client
+                        .get_album_list2(AlbumListType::AlphabeticalByName, SYNC_PAGE_SIZE, offset)
+                        .await
+                    {
+                        Ok(page) if page.is_empty() => break,
+                        Ok(page) => {
+                            let count = u32::try_from(page.len()).unwrap_or(0);
+                            albums.extend(page);
+                            if count < SYNC_PAGE_SIZE {
+                                break;
+                            }
+                            offset = offset.saturating_add(count);
+                        }
+                        Err(err) => {
+                            return vec![
+                                Message::SyncUpdated(SyncProgress {
+                                    phase: SyncPhase::Failed(err.to_string()),
+                                    processed: 0,
+                                    total: None,
+                                }),
+                                Message::BannerError(Some(err.to_string())),
+                            ];
+                        }
+                    }
+                }
+
+                let mut tracks = Vec::new();
+                for album in &albums {
+                    if let Ok((_, album_tracks)) = client.get_album(&album.id).await {
+                        tracks.extend(album_tracks);
+                    }
+                }
+
+                let now = now_unix_secs();
+                match rt
+                    .store
+                    .replace_server_library(&server_id, &artists, &albums, &tracks, now)
+                {
+                    Ok(snap) => vec![
+                        Message::ArtistsLoaded(artists),
+                        Message::SyncUpdated(SyncProgress {
+                            phase: SyncPhase::Completed,
+                            processed: snap.track_count,
+                            total: Some(snap.track_count),
+                        }),
+                    ],
+                    Err(err) => vec![
+                        Message::SyncUpdated(SyncProgress {
+                            phase: SyncPhase::Failed(err.to_string()),
+                            processed: 0,
+                            total: None,
+                        }),
+                        Message::BannerError(Some(err.to_string())),
+                    ],
+                }
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn load_albums(&self, artist_id: ArtistId) -> Task<Message> {
+        let store = Arc::clone(&self.store);
+        let server_id = self.active_server_id();
+        Task::perform(
+            async move {
+                let Some(sid) = server_id else {
+                    return Vec::new();
+                };
+                store
+                    .list_albums(&sid, Some(&artist_id))
+                    .unwrap_or_default()
+            },
+            Message::AlbumsLoaded,
+        )
+    }
+
+    fn load_album_tracks(&self, album_id: AlbumId) -> Task<Message> {
+        let store = Arc::clone(&self.store);
+        let server_id = self.active_server_id();
+        Task::perform(
+            async move {
+                let Some(sid) = server_id else {
+                    return Vec::new();
+                };
+                store.list_album_tracks(&sid, &album_id).unwrap_or_default()
+            },
+            Message::AlbumTracksLoaded,
+        )
+    }
+
+    fn search_library(&self, query: String) -> Task<Message> {
+        let store = Arc::clone(&self.store);
+        let server_id = self.active_server_id();
+        Task::perform(
+            async move {
+                let Some(sid) = server_id else {
+                    return psyonic_core::SearchResults::default();
+                };
+                store.search(&sid, &query, 100).unwrap_or_default()
+            },
+            Message::SearchCompleted,
+        )
+    }
+
+    fn play_track(&self, track: Track) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let server_id = rt.active_server_id();
+                let input = if let Some(ref sid) = server_id
+                    && let Ok(Some(path)) = rt.offline_cache.get_path(&rt.store, sid, &track.id)
+                {
+                    MediaInput::from_file(track.id.clone(), path).map_err(|e| e.to_string())
+                } else if let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) {
+                    let reader = client.open_range_reader(
+                        track.id.clone(),
+                        track.size_bytes,
+                        rt.tokio_rt.handle().clone(),
+                        RangeStreamConfig::default(),
+                    );
+                    let source = StreamMediaSource::new(reader, track.size_bytes, true);
+                    Ok(MediaInput {
+                        track_id: track.id.clone(),
+                        source: Box::new(source),
+                        hint_extension: track.suffix.clone(),
+                        hint_mime: track.content_type.clone(),
+                    })
+                } else {
+                    Err(String::from("Not connected to a music server."))
+                };
+
+                let media_input = match input {
+                    Ok(m) => m,
+                    Err(err) => return vec![Message::BannerError(Some(err))],
+                };
+
+                if let Ok(mut guard) = rt.audio.lock() {
+                    let Some(engine) = guard.as_mut() else {
+                        return vec![Message::BannerError(Some(String::from(
+                            "No audio output device is available.",
+                        )))];
+                    };
+                    if let Err(err) = engine.load_and_play(media_input) {
+                        return vec![Message::BannerError(Some(err.to_string()))];
+                    }
+                }
+
+                if let Ok(mut bridge) = rt.mpris_bridge.lock() {
+                    bridge.update_metadata(NowPlayingMetadata::from_track(&track, None));
+                    bridge.on_player_event(&PlayerEvent::TrackChanged(Some(track.id.clone())));
+                    bridge.on_player_event(&PlayerEvent::DurationMs(track.duration_ms));
+                }
+
+                // Best-effort now-playing report (never blocks or interrupts playback).
+                if let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) {
+                    let tid = track.id.clone();
+                    rt.tokio_rt.spawn(async move {
+                        let _ = client.scrobble(&tid, false, None).await;
+                    });
+                }
+
+                vec![Message::BannerError(None)]
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn dispatch_player_command(&self, cmd: PlayerCommand) -> Task<Message> {
+        let audio = Arc::clone(&self.audio);
+        Task::perform(
+            async move {
+                if let Ok(mut guard) = audio.lock()
+                    && let Some(engine) = guard.as_mut()
+                {
+                    let _ = engine.handle_command(cmd);
+                }
+            },
+            |()| Message::Tick,
+        )
+    }
+
+    fn load_cover_art(&self, cover_id: CoverArtId) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let server_id = rt.active_server_id()?;
+                let now = now_unix_secs();
+                if let Ok(Some(cached)) = rt
+                    .cover_cache
+                    .get(&rt.store, &server_id, &cover_id, 300, now)
+                {
+                    return Some(Message::CoverArtLoaded {
+                        id: cover_id,
+                        bytes: cached,
+                    });
+                }
+                let client = rt.subsonic.read().ok().and_then(|g| g.clone())?;
+                let bytes = client.get_cover_art(&cover_id, Some(300)).await.ok()?;
+                let _ = rt
+                    .cover_cache
+                    .put(&rt.store, &server_id, &cover_id, 300, &bytes, now);
+                Some(Message::CoverArtLoaded {
+                    id: cover_id,
+                    bytes,
+                })
+            },
+            |opt| opt,
+        )
+        .then(|opt| opt.map_or_else(Task::none, Task::done))
+    }
+
+    fn active_server_id(&self) -> Option<ServerId> {
+        self.active_server
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|p| p.id.clone()))
+    }
+}
+
+fn now_unix_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(0)
+}

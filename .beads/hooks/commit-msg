@@ -1,0 +1,2 @@
+#!/bin/sh
+exec python3 "$HOME/.config/git/git-guard.py" --mode commit-msg "$1"

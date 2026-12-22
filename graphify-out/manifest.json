@@ -1,0 +1,742 @@
+{
+  ".beads/hooks/commit-msg": {
+    "mtime": 1797970417.5674145,
+    "ast_hash": "fb571fddae560a189055a50750edf228",
+    "semantic_hash": ""
+  },
+  ".beads/hooks/post-checkout": {
+    "mtime": 1797970308.1441133,
+    "ast_hash": "1a23a36df1ed3dd5489f8f6040e597c5",
+    "semantic_hash": ""
+  },
+  ".beads/hooks/post-commit": {
+    "mtime": 1797970308.1950262,
+    "ast_hash": "95a234f7c682b49f8c08ee789137690f",
+    "semantic_hash": ""
+  },
+  ".beads/hooks/post-merge": {
+    "mtime": 1797970307.6967084,
+    "ast_hash": "c92855c32bfbf81a0bd2baff1ef39cca",
+    "semantic_hash": ""
+  },
+  ".beads/hooks/post-rewrite": {
+    "mtime": 1797970308.1950262,
+    "ast_hash": "83e310e82d7f548c8147f58cc8706b7d",
+    "semantic_hash": ""
+  },
+  ".beads/hooks/pre-commit": {
+    "mtime": 1797970417.5624144,
+    "ast_hash": "ee129d4373fa4af41da74600b32b4670",
+    "semantic_hash": ""
+  },
+  ".beads/hooks/pre-push": {
+    "mtime": 1797970417.5864148,
+    "ast_hash": "d9cf9a93025fb154cc2a4bd92bd5027d",
+    "semantic_hash": ""
+  },
+  ".beads/hooks/prepare-commit-msg": {
+    "mtime": 1797970307.6967084,
+    "ast_hash": "84637c2f403ecb7655ff942127f5f0a0",
+    "semantic_hash": ""
+  },
+  ".beads/metadata.json": {
+    "mtime": 1797970233.794263,
+    "ast_hash": "c121eb21e490e2ffb630897f3fb07ac3",
+    "semantic_hash": ""
+  },
+  ".claude/settings.json": {
+    "mtime": 1797970717.6202981,
+    "ast_hash": "13aefe5c3f075c05141cc32121b39a09",
+    "semantic_hash": ""
+  },
+  ".codex/hooks.json": {
+    "mtime": 1797970307.7026052,
+    "ast_hash": "6ab111cb0ebd91918bed9fa0805d8a31",
+    "semantic_hash": ""
+  },
+  ".opencode/opencode.json": {
+    "mtime": 1797970427.4756012,
+    "ast_hash": "e5f74d14a81702b55bdf53b33ec991d7",
+    "semantic_hash": ""
+  },
+  ".opencode/plugins/graphify.js": {
+    "mtime": 1797970307.9919999,
+    "ast_hash": "3ea725724bc8ebe483c9f13d6aa1124f",
+    "semantic_hash": ""
+  },
+  ".specify/init-options.json": {
+    "mtime": 1797970717.7271276,
+    "ast_hash": "90f5e0ffa2ea154ca4731d38f4b49054",
+    "semantic_hash": ""
+  },
+  ".specify/integration.json": {
+    "mtime": 1797970717.7266212,
+    "ast_hash": "8dbee72c2621192f514b2861bf9d03cb",
+    "semantic_hash": ""
+  },
+  ".specify/integrations/speckit.manifest.json": {
+    "mtime": 1797970717.7255597,
+    "ast_hash": "995ab363c3e9c3f39968f205aa4b5fce",
+    "semantic_hash": ""
+  },
+  ".specify/memory/.constitution-template.json": {
+    "mtime": 1797970315.583188,
+    "ast_hash": "7e3332a78cec1722b4351c6bf52dfc51",
+    "semantic_hash": ""
+  },
+  ".specify/scripts/bash/check-prerequisites.sh": {
+    "mtime": 1797970717.7179852,
+    "ast_hash": "28ca44f9f7b45846582c6bccc1883126",
+    "semantic_hash": ""
+  },
+  ".specify/scripts/bash/common.sh": {
+    "mtime": 1797970717.7190416,
+    "ast_hash": "694d93e1ffecbdbaec66aeadd481e2de",
+    "semantic_hash": ""
+  },
+  ".specify/scripts/bash/create-new-feature.sh": {
+    "mtime": 1797970717.7200763,
+    "ast_hash": "d8252f700f78b46ba80aa14b3a075588",
+    "semantic_hash": ""
+  },
+  ".specify/scripts/bash/setup-plan.sh": {
+    "mtime": 1797970717.7210658,
+    "ast_hash": "1b67d9a24a580f91ed8c5d1596ad3bd5",
+    "semantic_hash": ""
+  },
+  ".specify/scripts/bash/setup-tasks.sh": {
+    "mtime": 1797970717.721909,
+    "ast_hash": "f658662656684d96aaabfa13bb73f5fb",
+    "semantic_hash": ""
+  },
+  ".specify/workflows/workflow-registry.json": {
+    "mtime": 1797970315.5808837,
+    "ast_hash": "8919bb0172f73e468abe0a0a266d530e",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-app/src/main.rs": {
+    "mtime": 1797976488.265587,
+    "ast_hash": "42a859a9714e50491095f549e52bce11",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-audio/src/lib.rs": {
+    "mtime": 1797975959.6706903,
+    "ast_hash": "744be3f9d06338a5c5aaf4a492e8f573",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-core/src/lib.rs": {
+    "mtime": 1797971502.4882827,
+    "ast_hash": "c361afbf30ef06e7ccf93e155ae0cf25",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-desktop/src/lib.rs": {
+    "mtime": 1797976196.8080287,
+    "ast_hash": "e51e5817a677d97a43f9bf5260672627",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-storage/src/lib.rs": {
+    "mtime": 1797975741.0339274,
+    "ast_hash": "66620a75f4038e1b8decf99b56a52663",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-subsonic/src/lib.rs": {
+    "mtime": 1797971836.7510571,
+    "ast_hash": "2774b84ee5c339ca51cd66c48206de6d",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-ui/src/lib.rs": {
+    "mtime": 1797976464.9171352,
+    "ast_hash": "01dc5821ee6b4f80ea1830de074e4574",
+    "semantic_hash": ""
+  },
+  ".agents/skills/beads/SKILL.md": {
+    "mtime": 1797970307.7015395,
+    "ast_hash": "4eba59bd27c18667fbbed3d5942b40ef",
+    "semantic_hash": ""
+  },
+  ".agents/skills/beads/agents/openai.yaml": {
+    "mtime": 1797970307.7016523,
+    "ast_hash": "075f32133b20f796e271f03cd50cd03e",
+    "semantic_hash": ""
+  },
+  ".beads/README.md": {
+    "mtime": 1797970233.803263,
+    "ast_hash": "7b562344dfbbf12388c3032ba0aa4d4e",
+    "semantic_hash": ""
+  },
+  ".beads/config.yaml": {
+    "mtime": 1797970233.802263,
+    "ast_hash": "02c8b4ab144b921a57ef7989db4fb5fd",
+    "semantic_hash": ""
+  },
+  ".claude/CLAUDE.md": {
+    "mtime": 1797970307.9275732,
+    "ast_hash": "9b31786b637be3c13978bec4c2330752",
+    "semantic_hash": ""
+  },
+  ".claude/agents/audio-dsp-engineer.md": {
+    "mtime": 1797970358.4952147,
+    "ast_hash": "9c88cc38df8677d0323ea1760d17c5bb",
+    "semantic_hash": ""
+  },
+  ".claude/agents/rust-architect.md": {
+    "mtime": 1797970358.4902146,
+    "ast_hash": "d1eb0bad55f06abeb07aa951087db8da",
+    "semantic_hash": ""
+  },
+  ".claude/agents/rust-reviewer.md": {
+    "mtime": 1797970358.511215,
+    "ast_hash": "6748864b527388196b7d5b669a8a6001",
+    "semantic_hash": ""
+  },
+  ".claude/agents/rust-ui-engineer.md": {
+    "mtime": 1797970358.5062149,
+    "ast_hash": "d295d2b28d1833fb6cccc3784e8f1da6",
+    "semantic_hash": ""
+  },
+  ".claude/agents/subsonic-storage-engineer.md": {
+    "mtime": 1797970358.502215,
+    "ast_hash": "b9d34263810a014c0e6e0174af54dbd0",
+    "semantic_hash": ""
+  },
+  ".claude/skills/graphify/SKILL.md": {
+    "mtime": 1797970307.9273543,
+    "ast_hash": "dfb0a6554c4af62df6effc61c6c7d245",
+    "semantic_hash": ""
+  },
+  ".claude/skills/graphify/references/add-watch.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "d59d027fe449f06aa03905a01184e779",
+    "semantic_hash": ""
+  },
+  ".claude/skills/graphify/references/exports.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "9da2a2152e60a22f07f05fed5158f287",
+    "semantic_hash": ""
+  },
+  ".claude/skills/graphify/references/extraction-spec.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "42fef56a01698118f7fd722acdadea34",
+    "semantic_hash": ""
+  },
+  ".claude/skills/graphify/references/github-and-merge.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "cde13df085e4c492aeb7ba298a996d0d",
+    "semantic_hash": ""
+  },
+  ".claude/skills/graphify/references/hooks.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "3f545db6ce646650bb9de588f5512a27",
+    "semantic_hash": ""
+  },
+  ".claude/skills/graphify/references/query.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "3c46f8ad006874260614ed8657d02307",
+    "semantic_hash": ""
+  },
+  ".claude/skills/graphify/references/transcribe.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "67b6a5fa6c0974e18f60db9f8932fbd8",
+    "semantic_hash": ""
+  },
+  ".claude/skills/graphify/references/update.md": {
+    "mtime": 1785813706.8832726,
+    "ast_hash": "9378bd03d56baaf78bd738ab3848f142",
+    "semantic_hash": ""
+  },
+  ".opencode/agents/audio-dsp-engineer.md": {
+    "mtime": 1797970358.5202153,
+    "ast_hash": "dc7af812806c675bd49a42e4427faf52",
+    "semantic_hash": ""
+  },
+  ".opencode/agents/rust-architect.md": {
+    "mtime": 1797970358.5152152,
+    "ast_hash": "1fc10608da95b9b5d1d3cb8b792ce9ce",
+    "semantic_hash": ""
+  },
+  ".opencode/agents/rust-reviewer.md": {
+    "mtime": 1797970358.5432158,
+    "ast_hash": "82ef1e980548faf5bbb359321f70f4f2",
+    "semantic_hash": ""
+  },
+  ".opencode/agents/rust-ui-engineer.md": {
+    "mtime": 1797970358.5382156,
+    "ast_hash": "ef05ac1aa452ddaed57f042d079be91c",
+    "semantic_hash": ""
+  },
+  ".opencode/agents/subsonic-storage-engineer.md": {
+    "mtime": 1797970358.5252154,
+    "ast_hash": "950ef8bf238e44712cf1999366ebe7df",
+    "semantic_hash": ""
+  },
+  ".opencode/skills/graphify/SKILL.md": {
+    "mtime": 1797970307.8587954,
+    "ast_hash": "a8188bdf35abb58e750eb1750272caf8",
+    "semantic_hash": ""
+  },
+  ".opencode/skills/graphify/references/add-watch.md": {
+    "mtime": 1785813706.8872728,
+    "ast_hash": "d59d027fe449f06aa03905a01184e779",
+    "semantic_hash": ""
+  },
+  ".opencode/skills/graphify/references/exports.md": {
+    "mtime": 1785813706.8872728,
+    "ast_hash": "9da2a2152e60a22f07f05fed5158f287",
+    "semantic_hash": ""
+  },
+  ".opencode/skills/graphify/references/extraction-spec.md": {
+    "mtime": 1785813706.8872728,
+    "ast_hash": "42fef56a01698118f7fd722acdadea34",
+    "semantic_hash": ""
+  },
+  ".opencode/skills/graphify/references/github-and-merge.md": {
+    "mtime": 1785813706.8872728,
+    "ast_hash": "cde13df085e4c492aeb7ba298a996d0d",
+    "semantic_hash": ""
+  },
+  ".opencode/skills/graphify/references/hooks.md": {
+    "mtime": 1785813706.8872728,
+    "ast_hash": "3f545db6ce646650bb9de588f5512a27",
+    "semantic_hash": ""
+  },
+  ".opencode/skills/graphify/references/query.md": {
+    "mtime": 1785813706.8872728,
+    "ast_hash": "3c46f8ad006874260614ed8657d02307",
+    "semantic_hash": ""
+  },
+  ".opencode/skills/graphify/references/transcribe.md": {
+    "mtime": 1785813706.8872728,
+    "ast_hash": "67b6a5fa6c0974e18f60db9f8932fbd8",
+    "semantic_hash": ""
+  },
+  ".opencode/skills/graphify/references/update.md": {
+    "mtime": 1785813706.8872728,
+    "ast_hash": "9378bd03d56baaf78bd738ab3848f142",
+    "semantic_hash": ""
+  },
+  ".serena/project.yml": {
+    "mtime": 1797970329.2715244,
+    "ast_hash": "efc5423933924461352c56a1d8596941",
+    "semantic_hash": ""
+  },
+  ".specify/memory/constitution.md": {
+    "mtime": 1797971455.8521924,
+    "ast_hash": "ee98617fb7d17db62ac07b7ed663ae5e",
+    "semantic_hash": ""
+  },
+  ".specify/templates/checklist-template.md": {
+    "mtime": 1797970717.7225869,
+    "ast_hash": "f3658c718343613cc4b5a9e45813ba38",
+    "semantic_hash": ""
+  },
+  ".specify/templates/constitution-template.md": {
+    "mtime": 1797970717.7231734,
+    "ast_hash": "dcefb6b60e7cb3db2e966977b6f02f18",
+    "semantic_hash": ""
+  },
+  ".specify/templates/plan-template.md": {
+    "mtime": 1797970717.7237606,
+    "ast_hash": "311db0670c3d19d2f5b781de97529b79",
+    "semantic_hash": ""
+  },
+  ".specify/templates/spec-template.md": {
+    "mtime": 1797970717.7243314,
+    "ast_hash": "45ac8538bc1220324c9f0d610145b53f",
+    "semantic_hash": ""
+  },
+  ".specify/templates/tasks-template.md": {
+    "mtime": 1797970717.7250133,
+    "ast_hash": "f8b4f62d384defa0a559bdbbaacb0540",
+    "semantic_hash": ""
+  },
+  ".specify/workflows/speckit/workflow.yml": {
+    "mtime": 1786120134.9193575,
+    "ast_hash": "06fd89e478bb8e0e668917a5f02f9055",
+    "semantic_hash": ""
+  },
+  "AGENTS.md": {
+    "mtime": 1797970743.8471262,
+    "ast_hash": "c8896ee5abeda7eed9f62a0a7f27cc72",
+    "semantic_hash": ""
+  },
+  "CLAUDE.md": {
+    "mtime": 1797970342.416835,
+    "ast_hash": "fd449f4bd6bc473590cb7aa8bd3a606f",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1797970743.8531263,
+    "ast_hash": "fe1582790591ee59f8cbd9d68ab93519",
+    "semantic_hash": ""
+  },
+  ".agents/hooks.json": {
+    "mtime": 1797970735.9518266,
+    "ast_hash": "29627af7d879c3929fc0e2ece54b5aec",
+    "semantic_hash": ""
+  },
+  ".agents/scripts/session-start.sh": {
+    "mtime": 1797970735.9303753,
+    "ast_hash": "291d6f58fb94461687281824d64b3e64",
+    "semantic_hash": ""
+  },
+  ".specify/integrations/agy.manifest.json": {
+    "mtime": 1797970717.7113621,
+    "ast_hash": "2d37bb2082153f54221459dc267db808",
+    "semantic_hash": ""
+  },
+  ".agents/rules/graphify.md": {
+    "mtime": 1797970718.0662913,
+    "ast_hash": "f1e53ecc9194573d3c28fc116c743a2e",
+    "semantic_hash": ""
+  },
+  ".agents/skills/graphify/SKILL.md": {
+    "mtime": 1797970718.0657973,
+    "ast_hash": "dfb0a6554c4af62df6effc61c6c7d245",
+    "semantic_hash": ""
+  },
+  ".agents/skills/graphify/references/add-watch.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "d59d027fe449f06aa03905a01184e779",
+    "semantic_hash": ""
+  },
+  ".agents/skills/graphify/references/exports.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "9da2a2152e60a22f07f05fed5158f287",
+    "semantic_hash": ""
+  },
+  ".agents/skills/graphify/references/extraction-spec.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "42fef56a01698118f7fd722acdadea34",
+    "semantic_hash": ""
+  },
+  ".agents/skills/graphify/references/github-and-merge.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "cde13df085e4c492aeb7ba298a996d0d",
+    "semantic_hash": ""
+  },
+  ".agents/skills/graphify/references/hooks.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "3f545db6ce646650bb9de588f5512a27",
+    "semantic_hash": ""
+  },
+  ".agents/skills/graphify/references/query.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "3c46f8ad006874260614ed8657d02307",
+    "semantic_hash": ""
+  },
+  ".agents/skills/graphify/references/transcribe.md": {
+    "mtime": 1785813706.8822727,
+    "ast_hash": "67b6a5fa6c0974e18f60db9f8932fbd8",
+    "semantic_hash": ""
+  },
+  ".agents/skills/graphify/references/update.md": {
+    "mtime": 1785813706.8832726,
+    "ast_hash": "9378bd03d56baaf78bd738ab3848f142",
+    "semantic_hash": ""
+  },
+  ".agents/skills/psyonic-architect/SKILL.md": {
+    "mtime": 1797970735.8489525,
+    "ast_hash": "1f11c4e24cbd8ad0d208905bc43a7e30",
+    "semantic_hash": ""
+  },
+  ".agents/skills/psyonic-audio-dsp/SKILL.md": {
+    "mtime": 1797970735.8679528,
+    "ast_hash": "71b09577cb5d027d2117988b098a9f06",
+    "semantic_hash": ""
+  },
+  ".agents/skills/psyonic-rust-review/SKILL.md": {
+    "mtime": 1797970735.9174726,
+    "ast_hash": "b4e516006636a25b2433556832071c49",
+    "semantic_hash": ""
+  },
+  ".agents/skills/psyonic-subsonic-storage/SKILL.md": {
+    "mtime": 1797970735.883953,
+    "ast_hash": "5c8042a9c26cf2c337cf1e74060b4bca",
+    "semantic_hash": ""
+  },
+  ".agents/skills/psyonic-ui-desktop/SKILL.md": {
+    "mtime": 1797970735.903411,
+    "ast_hash": "cfefce56f8cf7642944591181b8dbd86",
+    "semantic_hash": ""
+  },
+  ".agents/skills/speckit-analyze/SKILL.md": {
+    "mtime": 1797970717.6877432,
+    "ast_hash": "fe755882067a3e6f1e3587fbf0027e99",
+    "semantic_hash": ""
+  },
+  ".agents/skills/speckit-checklist/SKILL.md": {
+    "mtime": 1797970717.7027342,
+    "ast_hash": "53d767771258fb112c5db1a1e8085126",
+    "semantic_hash": ""
+  },
+  ".agents/skills/speckit-clarify/SKILL.md": {
+    "mtime": 1797970717.6910577,
+    "ast_hash": "e3319ce190b825e40590e59f5383722e",
+    "semantic_hash": ""
+  },
+  ".agents/skills/speckit-constitution/SKILL.md": {
+    "mtime": 1797970717.6931136,
+    "ast_hash": "cdb6d668e4c3b539c3d3bb24a8d6dc55",
+    "semantic_hash": ""
+  },
+  ".agents/skills/speckit-converge/SKILL.md": {
+    "mtime": 1797970717.6976163,
+    "ast_hash": "d1f4208e73eb16e3f427a5bdc1a3554b",
+    "semantic_hash": ""
+  },
+  ".agents/skills/speckit-implement/SKILL.md": {
+    "mtime": 1797970717.6952913,
+    "ast_hash": "c91759ff1b37d67e464edf8a7a95459b",
+    "semantic_hash": ""
+  },
+  ".agents/skills/speckit-plan/SKILL.md": {
+    "mtime": 1797970717.699616,
+    "ast_hash": "f836df990fc145c22f1567028bfdc057",
+    "semantic_hash": ""
+  },
+  ".agents/skills/speckit-specify/SKILL.md": {
+    "mtime": 1797970717.7058258,
+    "ast_hash": "a9dd8232755de1ac099f67ae212978b9",
+    "semantic_hash": ""
+  },
+  ".agents/skills/speckit-tasks/SKILL.md": {
+    "mtime": 1797970717.708172,
+    "ast_hash": "2cb72ccc00ec249ff3ab0b58f419077b",
+    "semantic_hash": ""
+  },
+  ".agents/skills/speckit-taskstoissues/SKILL.md": {
+    "mtime": 1797970717.710167,
+    "ast_hash": "0e1916695d58d1bf2fa4b3573ad6ca3b",
+    "semantic_hash": ""
+  },
+  ".agents/workflows/graphify.md": {
+    "mtime": 1797970718.0664065,
+    "ast_hash": "6d73634a678cf1e1c71930adf80bd1f0",
+    "semantic_hash": ""
+  },
+  "GEMINI.md": {
+    "mtime": 1797970735.8201911,
+    "ast_hash": "bf1d27fd3c2d44710e48bfc8b92aa541",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-audio/GEMINI.md": {
+    "mtime": 1797970735.8267,
+    "ast_hash": "c491007d3a4fdeb99c36df2972d4aada",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-subsonic/GEMINI.md": {
+    "mtime": 1797970735.8321674,
+    "ast_hash": "2708e5613b583c44662347acf11d2282",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-ui/GEMINI.md": {
+    "mtime": 1797971445.3229458,
+    "ast_hash": "eb5885d0631379714997d6b571dd3a98",
+    "semantic_hash": ""
+  },
+  ".specify/feature.json": {
+    "mtime": 1797971475.2296455,
+    "ast_hash": "c6606a06aed950a6e1d4e2420b48348a",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-core/src/error.rs": {
+    "mtime": 1797971502.4742823,
+    "ast_hash": "ae1f68f02262037ee66308ebe38d337a",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-core/src/ids.rs": {
+    "mtime": 1797971502.4712822,
+    "ast_hash": "24e4cb6d7ccd72bb347edf004e91c771",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-core/src/library.rs": {
+    "mtime": 1797971502.4812825,
+    "ast_hash": "a42b581ae47ee459f524c560a72ee7a7",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-core/src/playback.rs": {
+    "mtime": 1797971509.5434475,
+    "ast_hash": "f70499b1c4463bd954528b7edfb34eb4",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-core/src/server.rs": {
+    "mtime": 1797971502.4772825,
+    "ast_hash": "c19b07257f4351201d3aa67b16053235",
+    "semantic_hash": ""
+  },
+  "docs/adr/0001-gui-toolkit-and-target-platforms.md": {
+    "mtime": 1797971445.3199458,
+    "ast_hash": "e7af277d0b9499160343df04119a6cdf",
+    "semantic_hash": ""
+  },
+  "specs/001-phase1-mvp/checklists/requirements.md": {
+    "mtime": 1797971475.2716465,
+    "ast_hash": "e8be47987c3eb1a571087fcb39726878",
+    "semantic_hash": ""
+  },
+  "specs/001-phase1-mvp/spec.md": {
+    "mtime": 1797971475.2326458,
+    "ast_hash": "20229c70ac80da4edb8912db596db7f8",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-subsonic/src/auth.rs": {
+    "mtime": 1797971836.7190564,
+    "ast_hash": "da2112ccdeb1052fe44c061e197a455b",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-subsonic/src/client.rs": {
+    "mtime": 1797971868.0157814,
+    "ast_hash": "501ae59de6bd3d902b749b7493ffe404",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-subsonic/src/dto.rs": {
+    "mtime": 1797971902.4975798,
+    "ast_hash": "c88c0df25139b39b093795c074b0ff9b",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-subsonic/src/error.rs": {
+    "mtime": 1797971836.7130563,
+    "ast_hash": "39679537ae38228fc8decfe9817d9e25",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-subsonic/src/range.rs": {
+    "mtime": 1797971902.5095801,
+    "ast_hash": "44e9218af5b09400baef66f6512204bd",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-subsonic/tests/http_client.rs": {
+    "mtime": 1797971868.0337818,
+    "ast_hash": "4f5546e91f164c237a23668db9b53f08",
+    "semantic_hash": ""
+  },
+  "specs/001-phase1-mvp/contracts/crate-boundaries.md": {
+    "mtime": 1797971769.9275076,
+    "ast_hash": "76e9c46adee946a73b44e485cec0860a",
+    "semantic_hash": ""
+  },
+  "specs/001-phase1-mvp/contracts/subsonic-api.md": {
+    "mtime": 1797971769.9335077,
+    "ast_hash": "b7299d71112a039fa1b90c00a232bfb4",
+    "semantic_hash": ""
+  },
+  "specs/001-phase1-mvp/data-model.md": {
+    "mtime": 1797971769.9225075,
+    "ast_hash": "43cb7f7a4f9c14bf48f96291dc8e92db",
+    "semantic_hash": ""
+  },
+  "specs/001-phase1-mvp/plan.md": {
+    "mtime": 1797971769.9115071,
+    "ast_hash": "51adc78fbdbac8dca676487153eb401e",
+    "semantic_hash": ""
+  },
+  "specs/001-phase1-mvp/quickstart.md": {
+    "mtime": 1797971769.9485044,
+    "ast_hash": "f6629d17f556702b51d25f1f52c8e14e",
+    "semantic_hash": ""
+  },
+  "specs/001-phase1-mvp/research.md": {
+    "mtime": 1797971769.9155073,
+    "ast_hash": "be3d29deaadb48f13302fe6409a19308",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-storage/src/cache.rs": {
+    "mtime": 1797975747.7950392,
+    "ast_hash": "07f81934b52d5e263040efde8085317b",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-storage/src/error.rs": {
+    "mtime": 1797975740.9869266,
+    "ast_hash": "e030471cff005b4e9872a71f649f0d63",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-storage/src/fts.rs": {
+    "mtime": 1797975741.004927,
+    "ast_hash": "33b282f76ac944dd87a7ab82d9fe7f9c",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-storage/src/schema.rs": {
+    "mtime": 1797975740.9949267,
+    "ast_hash": "22b1dd3d23ee0eca37ef780f82339956",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-storage/src/store.rs": {
+    "mtime": 1797975744.3109815,
+    "ast_hash": "46ea1b6c36294ffa490443ffa8b6f118",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-audio/src/callback.rs": {
+    "mtime": 1797975991.2022543,
+    "ast_hash": "c3ace3fee75fc993a83d8a82adce7b01",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-audio/src/decoder.rs": {
+    "mtime": 1797975991.2172544,
+    "ast_hash": "dbdb2232a93ee8a3f02f1acd936ff7e0",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-audio/src/engine.rs": {
+    "mtime": 1797975991.189254,
+    "ast_hash": "31d25b50e0f014472bd8f151709d9c02",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-audio/src/error.rs": {
+    "mtime": 1797975959.5896888,
+    "ast_hash": "94940e280813311a8141d2da50010f9d",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-audio/src/output.rs": {
+    "mtime": 1797975996.755354,
+    "ast_hash": "86262b3fdf7a436c3cada10dd86dc141",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-audio/src/shared.rs": {
+    "mtime": 1797975959.6176894,
+    "ast_hash": "bea303136f8da34d4e5ac2f35b298d56",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-audio/src/source.rs": {
+    "mtime": 1797975980.0270538,
+    "ast_hash": "7ade9224c5edc9f30eec99def3d9879f",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-desktop/src/error.rs": {
+    "mtime": 1797976193.3279636,
+    "ast_hash": "168e69bec2fb38ec8f0b90d81e9f8bdb",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-desktop/src/keyring.rs": {
+    "mtime": 1797976201.8311226,
+    "ast_hash": "59e11779d9084a0c38a55e22e9260754",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-desktop/src/mpris_linux.rs": {
+    "mtime": 1797976223.4595284,
+    "ast_hash": "68e263da10b4892a0d81d8b183ded995",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-desktop/src/mpris_state.rs": {
+    "mtime": 1797976196.8110287,
+    "ast_hash": "00a21f9f40dcf17112e4b0b29ff06368",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-app/src/paths.rs": {
+    "mtime": 1797976488.2275865,
+    "ast_hash": "71cf70b38c1f5ee6d1c3ed7c74d8b06d",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-app/src/runtime.rs": {
+    "mtime": 1797976509.6550019,
+    "ast_hash": "7542506696485497eca620fda9d29dea",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-ui/src/state.rs": {
+    "mtime": 1797976491.3096461,
+    "ast_hash": "1f134d34f5aa5e9155143b914dbb1bb5",
+    "semantic_hash": ""
+  },
+  "crates/psyonic-ui/src/view.rs": {
+    "mtime": 1797976504.5519028,
+    "ast_hash": "c9361be6efea1bfd0f4d0bd2f81ce6e8",
+    "semantic_hash": ""
+  }
+}

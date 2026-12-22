@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "Psyonic",
+  "project_id": "3df44cb4-bd4c-43ba-affd-3e239d5337eb"
+}

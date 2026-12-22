@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/psyonic-core",
+    "crates/psyonic-subsonic",
+    "crates/psyonic-storage",
+    "crates/psyonic-audio",
+    "crates/psyonic-desktop",
+    "crates/psyonic-ui",
+    "crates/psyonic-app",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+authors = ["Chriss-devv"]
+
+[workspace.dependencies]
+psyonic-core = { path = "crates/psyonic-core" }
+psyonic-subsonic = { path = "crates/psyonic-subsonic" }
+psyonic-storage = { path = "crates/psyonic-storage" }
+psyonic-audio = { path = "crates/psyonic-audio" }
+psyonic-desktop = { path = "crates/psyonic-desktop" }
+psyonic-ui = { path = "crates/psyonic-ui" }
+tokio = { version = "1.55", default-features = false, features = ["rt", "time"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"

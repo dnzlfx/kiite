@@ -1,0 +1,11 @@
+{
+  "psyonic-session-context": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./scripts/session-start.sh",
+        "timeout": 8
+      }
+    ]
+  }
+}
