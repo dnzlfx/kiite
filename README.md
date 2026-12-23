@@ -1,6 +1,7 @@
 # Kiite
 
-A 100% pure-Rust native desktop music client for Navidrome and OpenSubsonic-compatible servers
+A native desktop music client for Navidrome and OpenSubsonic-compatible servers, inspired by
+[Psysonic](https://github.com/Psysonic/psysonic) and written from scratch in 100% pure Rust
 (zero Tauri, React, or WebView dependencies).
 
 ## Goals
