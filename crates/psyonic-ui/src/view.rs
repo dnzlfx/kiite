@@ -13,8 +13,8 @@
 use std::collections::HashMap;
 
 use iced::widget::{
-    Column, Id, Row, Space, button, container, image, scrollable, slider, text, text_editor,
-    text_input,
+    Column, Id, Row, Space, button, container, image, mouse_area, scrollable, slider, text,
+    text_editor, text_input,
 };
 use iced::{Alignment, ContentFit, Element, Length};
 use psyonic_core::{
@@ -929,17 +929,25 @@ fn synced_lyrics_view(state: &AppState, p: Palette, centered: bool) -> Element<'
             if line.text.is_empty() {
                 col = col.push(line_btn);
             } else {
+                let is_hovered = state.hovered_lyric_idx == Some(idx);
+                let mut line_row = Row::new()
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .push(line_btn);
+                if is_hovered {
+                    line_row = line_row.push(
+                        button(icons::icon(icons::COPY, 11.0, p.text_muted))
+                            .on_press(Message::CopyLyricText(line.text.clone()))
+                            .padding([3, 4])
+                            .style(ghost_button(p, false)),
+                    );
+                } else {
+                    line_row = line_row.push(Space::new().width(Length::Fixed(19.0)));
+                }
                 col = col.push(
-                    Row::new()
-                        .spacing(4)
-                        .align_y(Alignment::Center)
-                        .push(line_btn)
-                        .push(
-                            button(icons::icon(icons::COPY, 11.0, p.text_muted))
-                                .on_press(Message::CopyLyricText(line.text.clone()))
-                                .padding([3, 4])
-                                .style(ghost_button(p, false)),
-                        ),
+                    mouse_area(line_row)
+                        .on_enter(Message::HoverLyricLine(idx))
+                        .on_exit(Message::UnhoverLyricLine(idx)),
                 );
             }
         }

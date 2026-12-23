@@ -674,6 +674,8 @@ pub enum Message {
     LyricsEditorAction(text_editor::Action),
     CopyAllLyrics,
     CopyLyricText(String),
+    HoverLyricLine(usize),
+    UnhoverLyricLine(usize),
 
     // Equalizer
     ToggleEq,
@@ -820,6 +822,7 @@ pub struct AppState {
     pub lyrics_auto_scroll: bool,
     last_scrolled_lyric_idx: Option<usize>,
     pub lyrics_select_mode: bool,
+    pub hovered_lyric_idx: Option<usize>,
     pub lyrics_editor: text_editor::Content,
     pub eq: EqSettings,
     user_stopped: bool,
@@ -917,6 +920,7 @@ impl AppState {
             lyrics_auto_scroll: true,
             last_scrolled_lyric_idx: None,
             lyrics_select_mode: false,
+            hovered_lyric_idx: None,
             lyrics_editor: text_editor::Content::new(),
             eq: EqSettings::default(),
             user_stopped: false,
@@ -1824,6 +1828,7 @@ impl AppState {
             }
             Message::ToggleLyricsSelectMode => {
                 self.lyrics_select_mode = !self.lyrics_select_mode;
+                self.hovered_lyric_idx = None;
             }
             Message::LyricsEditorAction(action) => {
                 if !action.is_edit() {
@@ -1839,6 +1844,14 @@ impl AppState {
             Message::CopyLyricText(text) => {
                 if !text.is_empty() {
                     effects.push(UiEffect::CopyToClipboard(text));
+                }
+            }
+            Message::HoverLyricLine(idx) => {
+                self.hovered_lyric_idx = Some(idx);
+            }
+            Message::UnhoverLyricLine(idx) => {
+                if self.hovered_lyric_idx == Some(idx) {
+                    self.hovered_lyric_idx = None;
                 }
             }
             Message::ToggleEq => {
@@ -1964,6 +1977,7 @@ impl AppState {
                 self.active_lyrics = None;
                 self.lyrics_editor = text_editor::Content::new();
                 self.last_scrolled_lyric_idx = None;
+                self.hovered_lyric_idx = None;
                 self.user_stopped = true;
                 self.position_ms = 0;
                 self.duration_ms = 0;
@@ -2124,6 +2138,7 @@ impl AppState {
                     let text = self.full_lyrics_text();
                     self.lyrics_editor = text_editor::Content::with_text(&text);
                     self.last_scrolled_lyric_idx = None;
+                    self.hovered_lyric_idx = None;
                     self.maybe_scroll_lyrics(&mut effects);
                 }
             }
@@ -2348,6 +2363,7 @@ impl AppState {
         self.active_lyrics = None;
         self.lyrics_editor = text_editor::Content::new();
         self.last_scrolled_lyric_idx = None;
+        self.hovered_lyric_idx = None;
         self.lyrics_offset_ms = 0;
         self.user_stopped = false;
         self.duration_ms = first.duration_ms;
@@ -2381,6 +2397,7 @@ impl AppState {
         if let Some(track) = self.find_track(tid).cloned() {
             self.active_track_id = Some(track.id.clone());
             self.active_lyrics = None;
+            self.hovered_lyric_idx = None;
             self.lyrics_offset_ms = 0;
             self.user_stopped = false;
             self.duration_ms = track.duration_ms;
@@ -2690,5 +2707,26 @@ mod tests {
             fx,
             UiEffect::PlayTrackNow(t) if t.id == TrackId::new("t2")
         )));
+    }
+
+    #[test]
+    fn lyric_hover_state_tracks_only_active_line_and_ignores_stale_unhover() {
+        let mut state = AppState::new();
+        assert_eq!(state.hovered_lyric_idx, None);
+
+        state.reduce(Message::HoverLyricLine(3));
+        assert_eq!(state.hovered_lyric_idx, Some(3));
+
+        // Moving directly to line 4 may emit UnhoverLyricLine(3) after HoverLyricLine(4).
+        state.reduce(Message::HoverLyricLine(4));
+        state.reduce(Message::UnhoverLyricLine(3));
+        assert_eq!(state.hovered_lyric_idx, Some(4));
+
+        state.reduce(Message::UnhoverLyricLine(4));
+        assert_eq!(state.hovered_lyric_idx, None);
+
+        state.reduce(Message::HoverLyricLine(2));
+        state.reduce(Message::ToggleLyricsSelectMode);
+        assert_eq!(state.hovered_lyric_idx, None);
     }
 }
