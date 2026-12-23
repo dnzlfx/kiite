@@ -247,8 +247,8 @@ impl SqliteLibraryStore {
             tx.execute(
                 "INSERT INTO playlists (
                     server_id, id, name, comment, owner, is_public,
-                    track_count, duration_ms, cover_art_id
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                    track_count, duration_ms, cover_art_id, created, changed
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT(server_id, id) DO UPDATE SET
                     name = excluded.name,
                     comment = excluded.comment,
@@ -256,7 +256,9 @@ impl SqliteLibraryStore {
                     is_public = excluded.is_public,
                     track_count = excluded.track_count,
                     duration_ms = excluded.duration_ms,
-                    cover_art_id = excluded.cover_art_id",
+                    cover_art_id = excluded.cover_art_id,
+                    created = excluded.created,
+                    changed = excluded.changed",
                 params![
                     server_id.as_str(),
                     playlist.id.as_str(),
@@ -267,6 +269,8 @@ impl SqliteLibraryStore {
                     i64::from(playlist.track_count),
                     u64_to_i64(playlist.duration_ms, "playlist.duration_ms")?,
                     playlist.cover_art_id.as_ref().map(CoverArtId::as_str),
+                    playlist.created,
+                    playlist.changed,
                 ],
             )?;
             tx.execute(
@@ -641,13 +645,74 @@ impl SqliteLibraryStore {
     pub fn list_playlists(&self, server_id: &ServerId) -> Result<Vec<Playlist>, StorageError> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, name, comment, owner, is_public, track_count, duration_ms, cover_art_id
+                "SELECT id, name, comment, owner, is_public, track_count, duration_ms,
+                        cover_art_id, created, changed
                  FROM playlists WHERE server_id = ?1 ORDER BY name COLLATE NOCASE",
             )?;
             let rows = stmt.query_map(params![server_id.as_str()], row_to_playlist)?;
             let mut out = Vec::new();
             for row in rows {
                 out.push(row??);
+            }
+            Ok(out)
+        })
+    }
+
+    /// Returns total tracked byte size of the cover art disk cache.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] on lock poisoning or `SQLite` failure.
+    pub fn cover_cache_total_bytes(&self) -> Result<u64, StorageError> {
+        self.with_conn(|conn| {
+            let total_i64: i64 = conn.query_row(
+                "SELECT COALESCE(SUM(byte_size), 0) FROM cover_cache",
+                [],
+                |row| row.get(0),
+            )?;
+            i64_to_u64(total_i64, "cover_cache.total_bytes")
+        })
+    }
+
+    /// Removes all cover cache metadata rows and returns their file paths for disk cleanup.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] on lock poisoning or `SQLite` failure.
+    pub fn clear_cover_cache_entries(&self) -> Result<Vec<PathBuf>, StorageError> {
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            let mut paths = Vec::new();
+            {
+                let mut stmt = tx.prepare("SELECT file_path FROM cover_cache")?;
+                let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+                for row in rows {
+                    paths.push(PathBuf::from(row?));
+                }
+            }
+            tx.execute("DELETE FROM cover_cache", [])?;
+            tx.commit()?;
+            Ok(paths)
+        })
+    }
+
+    /// Lists all offline-cached track IDs for `server_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] on lock poisoning or `SQLite` failure.
+    pub fn list_offline_track_ids(
+        &self,
+        server_id: &ServerId,
+    ) -> Result<Vec<TrackId>, StorageError> {
+        self.with_conn(|conn| {
+            let mut stmt =
+                conn.prepare("SELECT track_id FROM offline_tracks WHERE server_id = ?1")?;
+            let rows =
+                stmt.query_map(params![server_id.as_str()], |row| row.get::<_, String>(0))?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(TrackId::new(row?));
             }
             Ok(out)
         })
@@ -1375,6 +1440,8 @@ fn row_to_playlist(row: &Row<'_>) -> rusqlite::Result<Result<Playlist, StorageEr
     let track_count: i64 = row.get(5)?;
     let duration_ms: i64 = row.get(6)?;
     let cover_art_id: Option<String> = row.get(7)?;
+    let created: Option<String> = row.get(8)?;
+    let changed: Option<String> = row.get(9)?;
     Ok((|| {
         Ok(Playlist {
             id: PlaylistId::new(id),
@@ -1385,6 +1452,8 @@ fn row_to_playlist(row: &Row<'_>) -> rusqlite::Result<Result<Playlist, StorageEr
             track_count: i64_to_u32(track_count, "playlist.track_count")?,
             duration_ms: i64_to_u64(duration_ms, "playlist.duration_ms")?,
             cover_art_id: cover_art_id.map(CoverArtId::new),
+            created,
+            changed,
         })
     })())
 }
@@ -1567,7 +1636,7 @@ mod tests {
         let weird = store.search(&s1.id, "\"OR * (:", 10)?;
         assert!(weird.is_empty());
 
-        // Playlist ordering.
+        // Playlist ordering & timestamps.
         let playlist = Playlist {
             id: PlaylistId::new("pl-1"),
             name: String::from("Evening"),
@@ -1577,8 +1646,15 @@ mod tests {
             track_count: 2,
             duration_ms: 420_000,
             cover_art_id: None,
+            created: Some(String::from("2026-01-15T10:00:00Z")),
+            changed: Some(String::from("2026-02-01T12:00:00Z")),
         };
         store.upsert_playlist(&s1.id, &playlist, &[TrackId::new("t1"), TrackId::new("t2")])?;
+        let saved_pls = store.list_playlists(&s1.id)?;
+        assert_eq!(
+            saved_pls[0].created.as_deref(),
+            Some("2026-01-15T10:00:00Z")
+        );
         let pl_tracks = store.list_playlist_tracks(&s1.id, &PlaylistId::new("pl-1"))?;
         assert_eq!(pl_tracks[0].id, TrackId::new("t1"));
         assert_eq!(pl_tracks[1].id, TrackId::new("t2"));

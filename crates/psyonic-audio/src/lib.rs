@@ -17,6 +17,7 @@ pub mod decoder;
 pub mod engine;
 pub mod eq;
 pub mod error;
+pub mod opus_codec;
 pub mod output;
 pub mod shared;
 pub mod source;

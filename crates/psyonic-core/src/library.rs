@@ -52,6 +52,19 @@ pub struct Track {
     pub replay_gain_album_db: Option<f32>,
 }
 
+impl Track {
+    /// Returns `true` when the track suffix indicates a lossless codec.
+    #[must_use]
+    pub fn is_lossless(&self) -> bool {
+        self.suffix.as_deref().is_some_and(|s| {
+            matches!(
+                s.to_ascii_lowercase().as_str(),
+                "flac" | "alac" | "wav" | "aiff" | "aif" | "ape" | "wv" | "dsf" | "dff" | "pcm"
+            )
+        })
+    }
+}
+
 /// Playlist metadata synchronized from a Subsonic-compatible server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Playlist {
@@ -63,6 +76,8 @@ pub struct Playlist {
     pub track_count: u32,
     pub duration_ms: u64,
     pub cover_art_id: Option<CoverArtId>,
+    pub created: Option<String>,
+    pub changed: Option<String>,
 }
 
 /// Aggregated search results across artists, albums, and tracks.
@@ -248,5 +263,36 @@ mod tests {
         assert!(!plain.synced);
         assert_eq!(plain.plain_text.as_deref(), Some("Just plain words"));
         assert_eq!(plain.active_line_index(1_000), None);
+    }
+
+    #[test]
+    fn track_is_lossless_checks_suffix_case_insensitively() {
+        let mut track = Track {
+            id: TrackId::new("t1"),
+            title: String::from("Song"),
+            album_id: None,
+            album_title: None,
+            artist_id: None,
+            artist_name: String::from("Artist"),
+            track_number: None,
+            disc_number: None,
+            duration_ms: 1_000,
+            bit_rate_kbps: None,
+            sample_rate_hz: None,
+            bit_depth: None,
+            channels: None,
+            content_type: None,
+            suffix: Some(String::from("FLAC")),
+            size_bytes: None,
+            cover_art_id: None,
+            starred: false,
+            replay_gain_track_db: None,
+            replay_gain_album_db: None,
+        };
+        assert!(track.is_lossless());
+        track.suffix = Some(String::from("mp3"));
+        assert!(!track.is_lossless());
+        track.suffix = None;
+        assert!(!track.is_lossless());
     }
 }

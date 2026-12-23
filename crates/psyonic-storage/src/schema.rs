@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use crate::error::StorageError;
 
 /// Current `SQLite` user schema version managed by this crate.
-pub const SCHEMA_VERSION: i32 = 2;
+pub const SCHEMA_VERSION: i32 = 3;
 
 const SCHEMA_V1_SQL: &str = r"
 CREATE TABLE IF NOT EXISTS servers (
@@ -161,6 +161,15 @@ pub fn configure_and_migrate(conn: &Connection) -> Result<(), StorageError> {
                 value TEXT NOT NULL
             );
             PRAGMA user_version = 2;",
+        )?;
+        tx.commit()?;
+    }
+    if current_version < 3 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(
+            "ALTER TABLE playlists ADD COLUMN created TEXT;
+             ALTER TABLE playlists ADD COLUMN changed TEXT;
+             PRAGMA user_version = 3;",
         )?;
         tx.commit()?;
     }

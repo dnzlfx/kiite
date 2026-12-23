@@ -13,6 +13,7 @@ use symphonia::core::probe::Hint;
 use symphonia::core::units::{Time, TimeBase};
 
 use crate::error::AudioError;
+use crate::opus_codec::OpusSymphoniaDecoder;
 use crate::source::MediaInput;
 
 /// Stream format metadata reported after probing a track.
@@ -86,7 +87,11 @@ impl SymphoniaDecoder {
             _ => None,
         };
 
-        let decoder = symphonia::default::get_codecs()
+        let mut codec_registry = symphonia::core::codecs::CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut codec_registry);
+        codec_registry.register_all::<OpusSymphoniaDecoder>();
+
+        let decoder = codec_registry
             .make(params, &DecoderOptions::default())
             .map_err(|err| AudioError::UnsupportedFormat(err.to_string()))?;
 

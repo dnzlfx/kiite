@@ -256,6 +256,57 @@ impl PlayQueue {
         }
     }
 
+    /// Moves an item from `from` to `to`, keeping `current_index` pointing at the same track.
+    pub fn move_item(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.items.len() || to >= self.items.len() || from == to {
+            return false;
+        }
+        let item = self.items.remove(from);
+        self.items.insert(to, item);
+        if let Some(curr) = self.current_index {
+            if curr == from {
+                self.current_index = Some(to);
+            } else if from < curr && curr <= to {
+                self.current_index = Some(curr - 1);
+            } else if to <= curr && curr < from {
+                self.current_index = Some(curr + 1);
+            }
+        }
+        true
+    }
+
+    /// Shuffles upcoming items using deterministic xorshift64 (preserving the currently playing
+    /// track at `current_index`).
+    pub fn shuffle_upcoming(&mut self, seed: u64) {
+        let start = self.current_index.map_or(0, |idx| idx + 1);
+        if start + 1 >= self.items.len() {
+            return;
+        }
+        let mut state = if seed == 0 {
+            0x9E37_79B9_7F4A_7C15
+        } else {
+            seed
+        };
+        let len = self.items.len();
+        for i in (start + 1..len).rev() {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let span = (i - start) + 1;
+            let span_u64 = u64::try_from(span).unwrap_or(1);
+            let offset = usize::try_from(state % span_u64).unwrap_or(0);
+            self.items.swap(i, start + offset);
+        }
+    }
+
+    /// Returns the total duration of all queued items in milliseconds.
+    #[must_use]
+    pub fn total_duration_ms(&self) -> u64 {
+        self.items
+            .iter()
+            .fold(0_u64, |acc, item| acc.saturating_add(item.duration_ms))
+    }
+
     /// Clears all items and resets `current_index` to `None`.
     pub fn clear(&mut self) {
         self.items.clear();
@@ -425,5 +476,29 @@ mod tests {
         assert_eq!(item.album_title, track.album_title);
         assert_eq!(item.duration_ms, track.duration_ms);
         assert_eq!(item.cover_art_id, track.cover_art_id);
+    }
+
+    #[test]
+    fn queue_move_shuffle_and_total_duration() {
+        let mut queue = PlayQueue::new();
+        queue.replace(
+            vec![
+                sample_item("a"),
+                sample_item("b"),
+                sample_item("c"),
+                sample_item("d"),
+            ],
+            Some(1),
+        );
+        assert_eq!(queue.total_duration_ms(), 720_000);
+
+        assert!(queue.move_item(0, 2));
+        let order: Vec<&str> = queue.items().iter().map(|i| i.track_id.as_str()).collect();
+        assert_eq!(order, vec!["b", "c", "a", "d"]);
+        assert_eq!(queue.current().map(|i| i.track_id.as_str()), Some("b"));
+
+        queue.shuffle_upcoming(42);
+        assert_eq!(queue.current().map(|i| i.track_id.as_str()), Some("b"));
+        assert_eq!(queue.len(), 4);
     }
 }

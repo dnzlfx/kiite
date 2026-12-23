@@ -9,6 +9,7 @@ authors.workspace = true
 psyonic-core.workspace = true
 thiserror.workspace = true
 symphonia = { version = "0.5", features = ["all"] }
+mousiki = "0.2"
 cpal = "0.15"
 rtrb = "0.4"
 

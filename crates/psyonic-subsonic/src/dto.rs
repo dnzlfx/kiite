@@ -551,6 +551,10 @@ pub(crate) struct PlaylistDto {
     #[serde(default)]
     pub cover_art: Option<String>,
     #[serde(default)]
+    pub created: Option<String>,
+    #[serde(default)]
+    pub changed: Option<String>,
+    #[serde(default)]
     pub entry: Vec<TrackDto>,
 }
 
@@ -565,6 +569,8 @@ impl PlaylistDto {
             track_count: self.song_count,
             duration_ms: self.duration.saturating_mul(1_000),
             cover_art_id: self.cover_art.map(CoverArtId::new),
+            created: self.created,
+            changed: self.changed,
         }
     }
 
@@ -579,6 +585,8 @@ impl PlaylistDto {
             track_count: self.song_count,
             duration_ms: self.duration.saturating_mul(1_000),
             cover_art_id: self.cover_art.map(CoverArtId::new),
+            created: self.created,
+            changed: self.changed,
         };
         (playlist, tracks)
     }

@@ -4,11 +4,17 @@
     clippy::elidable_lifetime_names
 )]
 //! Pure-Rust `iced` view functions matching `Psysonic/psysonic`'s desktop layout and features:
-//! customizable branding/logo/header, real-time clickable synced lyrics, full playlist CRUD,
-//! favorites/starring, 5-band equalizer, fullscreen player, and 6 built-in themes.
+//! customizable branding/logo/header, real-time clickable synced lyrics, full playlist sorting,
+//! filtering & CRUD, album/track/artist sorting & lossless/favorites filters, Genre Detail,
+//! Random Mix builder, rich Statistics, Queue toolbar (shuffle/reorder/save-as-playlist),
+//! Offline downloads, Multi-Server management, Sleep Timer, Mute, 5-band EQ, Fullscreen Player,
+//! and 6 built-in themes.
+
+use std::collections::HashMap;
 
 use iced::widget::{
-    Column, Row, Space, button, container, image, scrollable, slider, text, text_input,
+    Column, Id, Row, Space, button, container, image, scrollable, slider, text, text_editor,
+    text_input,
 };
 use iced::{Alignment, ContentFit, Element, Length};
 use psyonic_core::{
@@ -16,7 +22,10 @@ use psyonic_core::{
 };
 
 use crate::icons;
-use crate::state::{AppState, BrandLogoMode, Message, NavSection, QueueTab};
+use crate::state::{
+    AlbumSort, AppState, ArtistSort, BrandLogoMode, Message, NavSection, PlaylistListSort,
+    PlaylistOwnershipFilter, PlaylistTrackSort, QueueTab, SortDir, TrackSort,
+};
 use crate::theme::{
     Palette, PsyonicTheme, album_card_button, album_rail_card_button, app_bg, card_surface,
     cover_placeholder, divider_style, error_banner_surface, ghost_button, hero_surface,
@@ -28,6 +37,12 @@ use crate::theme::{
 
 /// Upper bound of rendered items per scrollable list to keep layout bounded.
 pub const MAX_VISIBLE_ROWS: usize = 500;
+
+/// Scrollable ID used for auto-scrolling lyrics inside the right-hand Queue panel.
+pub const QUEUE_LYRICS_SCROLL_ID: &str = "psyonic-queue-lyrics-scroll";
+
+/// Scrollable ID used for auto-scrolling lyrics inside the Fullscreen Player.
+pub const FULLSCREEN_LYRICS_SCROLL_ID: &str = "psyonic-fullscreen-lyrics-scroll";
 
 const EQ_LABELS: [&str; 5] = ["60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz"];
 
@@ -47,6 +62,17 @@ pub fn format_duration_ms(ms: u64) -> String {
     let mins = total_secs / 60;
     let secs = total_secs % 60;
     format!("{mins}:{secs:02}")
+}
+
+fn format_hours_mins(ms: u64) -> String {
+    let total_mins = ms / 60_000;
+    let hours = total_mins / 60;
+    let mins = total_mins % 60;
+    if hours > 0 {
+        format!("{hours}h {mins}m")
+    } else {
+        format!("{mins}m")
+    }
 }
 
 fn truncate_chars(value: &str, max_chars: usize) -> String {
@@ -183,6 +209,22 @@ fn format_pill<'a>(label: String, p: Palette) -> Element<'a, Message> {
         .padding([3, 8])
         .style(move |_| pill_badge(p))
         .into()
+}
+
+fn toggle_chip<'a>(
+    label: &'static str,
+    active: bool,
+    on_press: Message,
+    p: Palette,
+) -> Element<'a, Message> {
+    let btn = button(text(label).size(12))
+        .on_press(on_press)
+        .padding([6, 12]);
+    if active {
+        btn.style(primary_pill_button(p)).into()
+    } else {
+        btn.style(secondary_pill_button(p)).into()
+    }
 }
 
 fn brand_header<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
@@ -426,7 +468,10 @@ fn sidebar(state: &AppState, p: Palette) -> Element<'_, Message> {
         .push(nav_button(
             icons::TAG,
             "Genres",
-            state.section == NavSection::Genres,
+            matches!(
+                state.section,
+                NavSection::Genres | NavSection::GenreDetail(_)
+            ),
             Message::SelectSection(NavSection::Genres),
             p,
         ))
@@ -527,7 +572,7 @@ fn nav_button<'a>(
     .into()
 }
 
-/// Top navigation bar (`56px`) with customizable header badge, search, status, and sync toggle.
+/// Top navigation bar (`56px`) with customizable header badge, sleep timer, search, and status.
 fn topbar(state: &AppState, p: Palette) -> Element<'_, Message> {
     let (dot_color, server_label) = match &state.connection {
         ConnectionStatus::Connected => {
@@ -574,6 +619,23 @@ fn topbar(state: &AppState, p: Palette) -> Element<'_, Message> {
     }
 
     bar = bar.push(Space::new().width(Length::FillPortion(2)));
+
+    if let Some(secs) = state.sleep_timer_remaining_secs {
+        let mins = secs / 60;
+        let rem_s = secs % 60;
+        bar = bar.push(
+            button(
+                Row::new()
+                    .spacing(5)
+                    .align_y(Alignment::Center)
+                    .push(icons::icon(icons::MOON, 12.0, p.accent))
+                    .push(text(format!("{mins}:{rem_s:02}")).size(11).color(p.accent)),
+            )
+            .on_press(Message::SetSleepTimerMinutes(None))
+            .padding([4, 9])
+            .style(secondary_pill_button(p)),
+        );
+    }
 
     if !state.brand.header_badge_text.trim().is_empty() {
         bar = bar.push(format_pill(
@@ -718,6 +780,7 @@ fn main_content(state: &AppState, p: Palette) -> Element<'_, Message> {
         NavSection::Artists => artists_grid_view(state, p),
         NavSection::ArtistDetail(id) => artist_detail_view(state, id, p),
         NavSection::Genres => genres_view(state, p),
+        NavSection::GenreDetail(genre) => genre_detail_view(state, genre, p),
         NavSection::Favorites => favorites_view(state, p),
         NavSection::Playlists => playlists_view(state, p),
         NavSection::MostPlayed => {
@@ -737,30 +800,56 @@ fn main_content(state: &AppState, p: Palette) -> Element<'_, Message> {
 }
 
 /// Real-time synchronized lyrics renderer shared across Queue drawer, Now Playing, and Fullscreen.
+///
+/// Supports auto-scrolling, click-to-seek, read-only selectable copy mode (`Ctrl+C`), 1-click
+/// copy per line, and Copy All.
 fn synced_lyrics_view(state: &AppState, p: Palette, centered: bool) -> Element<'_, Message> {
     #[allow(clippy::cast_precision_loss)]
     let offset_secs = format!("{:+.2}s", state.lyrics_offset_ms as f64 / 1_000.0);
     let controls = Row::new()
-        .spacing(6)
+        .spacing(5)
         .align_y(Alignment::Center)
-        .push(text("Sync").size(11).color(p.text_muted))
         .push(
-            button(text("-0.25s").size(11))
+            button(text("-0.25s").size(10))
                 .on_press(Message::NudgeLyricsOffset(-250))
-                .padding([3, 8])
+                .padding([3, 7])
                 .style(secondary_pill_button(p)),
         )
         .push(
-            button(text(offset_secs).size(11))
+            button(text(offset_secs).size(10))
                 .on_press(Message::ResetLyricsOffset)
-                .padding([3, 8])
+                .padding([3, 6])
                 .style(ghost_button(p, state.lyrics_offset_ms != 0)),
         )
         .push(
-            button(text("+0.25s").size(11))
+            button(text("+0.25s").size(10))
                 .on_press(Message::NudgeLyricsOffset(250))
-                .padding([3, 8])
+                .padding([3, 7])
                 .style(secondary_pill_button(p)),
+        )
+        .push(toggle_chip(
+            "Auto",
+            state.lyrics_auto_scroll,
+            Message::ToggleLyricsAutoScroll,
+            p,
+        ))
+        .push(toggle_chip(
+            "Select",
+            state.lyrics_select_mode,
+            Message::ToggleLyricsSelectMode,
+            p,
+        ))
+        .push(
+            button(
+                Row::new()
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .push(icons::icon(icons::COPY, 11.0, p.text_primary))
+                    .push(text("Copy").size(10)),
+            )
+            .on_press(Message::CopyAllLyrics)
+            .padding([3, 7])
+            .style(secondary_pill_button(p)),
         );
 
     let Some(ref lyrics) = state.active_lyrics else {
@@ -779,11 +868,30 @@ fn synced_lyrics_view(state: &AppState, p: Palette, centered: bool) -> Element<'
             .into();
     };
 
+    if state.lyrics_select_mode {
+        let editor_height = if centered {
+            Length::Fill
+        } else {
+            Length::Fixed(420.0)
+        };
+        return Column::new()
+            .spacing(10)
+            .width(Length::Fill)
+            .push(controls)
+            .push(
+                text_editor(&state.lyrics_editor)
+                    .on_action(Message::LyricsEditorAction)
+                    .padding(10)
+                    .height(editor_height),
+            )
+            .into();
+    }
+
     if lyrics.synced && !lyrics.lines.is_empty() {
         let eff_pos = state.lyrics_position_ms();
         let active_idx = lyrics.active_line_index(eff_pos);
         let mut col = Column::new()
-            .spacing(8)
+            .spacing(6)
             .width(Length::Fill)
             .align_x(if centered {
                 Alignment::Center
@@ -814,18 +922,37 @@ fn synced_lyrics_view(state: &AppState, p: Palette, centered: bool) -> Element<'
             } else {
                 line.text.as_str()
             };
-            col = col.push(
-                button(text(label).size(size).color(color))
-                    .on_press(Message::SeekToMs(line.start_ms))
-                    .padding([4, 8])
-                    .style(ghost_button(p, is_active)),
-            );
+            let line_btn = button(text(label).size(size).color(color))
+                .on_press(Message::SeekToMs(line.start_ms))
+                .padding([4, 8])
+                .style(ghost_button(p, is_active));
+            if line.text.is_empty() {
+                col = col.push(line_btn);
+            } else {
+                col = col.push(
+                    Row::new()
+                        .spacing(4)
+                        .align_y(Alignment::Center)
+                        .push(line_btn)
+                        .push(
+                            button(icons::icon(icons::COPY, 11.0, p.text_muted))
+                                .on_press(Message::CopyLyricText(line.text.clone()))
+                                .padding([3, 4])
+                                .style(ghost_button(p, false)),
+                        ),
+                );
+            }
         }
         return col.into();
     }
 
     if let Some(ref plain) = lyrics.plain_text {
-        return text(plain).size(13).color(p.text_secondary).into();
+        return Column::new()
+            .spacing(10)
+            .width(Length::Fill)
+            .push(controls)
+            .push(text(plain).size(13).color(p.text_secondary))
+            .into();
     }
 
     text("No lyrics available.")
@@ -885,6 +1012,7 @@ fn fullscreen_player_view(state: &AppState, p: Palette) -> Element<'_, Message> 
                 .padding([24, 24])
                 .width(Length::Fill),
         )
+        .id(Id::new(FULLSCREEN_LYRICS_SCROLL_ID))
         .width(Length::Fill)
         .height(Length::Fill),
     )
@@ -1279,93 +1407,393 @@ fn album_grid_card<'a>(state: &'a AppState, album: &'a Album, p: Palette) -> Ele
 fn albums_grid_view<'a>(
     state: &'a AppState,
     heading: &'static str,
-    albums: &'a [Album],
+    source: &'a [Album],
     p: Palette,
 ) -> Element<'a, Message> {
-    let mut col = Column::new()
-        .spacing(16)
-        .push(text(heading).size(24).color(p.text_primary))
-        .push(
-            text(format!("{} albums", albums.len()))
-                .size(13)
-                .color(p.text_muted),
-        );
+    let filtered = state.filtered_sorted_albums(source);
 
-    if albums.is_empty() {
+    let mut sort_row = Row::new().spacing(6).align_y(Alignment::Center);
+    for s in AlbumSort::all() {
+        sort_row = sort_row.push(toggle_chip(
+            s.label(),
+            state.album_sort == s,
+            Message::SetAlbumSort(s),
+            p,
+        ));
+    }
+
+    let filter_bar = Row::new()
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .push(
+            text_input("Filter albums…", &state.album_query)
+                .on_input(Message::AlbumQueryChanged)
+                .padding([8, 12])
+                .size(13)
+                .width(Length::Fixed(220.0))
+                .style(input_style(p)),
+        )
+        .push(toggle_chip(
+            "Favorites",
+            state.album_favorites_only,
+            Message::ToggleAlbumFavoritesOnly,
+            p,
+        ))
+        .push(toggle_chip(
+            "Lossless",
+            state.album_lossless_only,
+            Message::ToggleAlbumLosslessOnly,
+            p,
+        ));
+
+    let mut col = Column::new()
+        .spacing(14)
+        .push(
+            Row::new()
+                .align_y(Alignment::Center)
+                .push(
+                    Column::new()
+                        .spacing(2)
+                        .width(Length::Fill)
+                        .push(text(heading).size(24).color(p.text_primary))
+                        .push(
+                            text(format!("{} of {} albums", filtered.len(), source.len()))
+                                .size(13)
+                                .color(p.text_muted),
+                        ),
+                )
+                .push(filter_bar),
+        )
+        .push(sort_row);
+
+    if filtered.is_empty() {
         return col
-            .push(text("No albums found.").size(13).color(p.text_muted))
+            .push(text("No matching albums.").size(13).color(p.text_muted))
             .into();
     }
 
+    let total = filtered.len().min(MAX_VISIBLE_ROWS);
     let mut grid = Row::new().spacing(14);
-    for (idx, album) in albums.iter().take(MAX_VISIBLE_ROWS).enumerate() {
+    for (idx, album) in filtered.into_iter().take(MAX_VISIBLE_ROWS).enumerate() {
         grid = grid.push(album_grid_card(state, album, p));
         if idx % 5 == 4 {
             col = col.push(grid);
             grid = Row::new().spacing(14);
         }
     }
-    if !albums.is_empty() && !albums.len().is_multiple_of(5) {
+    if !total.is_multiple_of(5) {
         col = col.push(grid);
     }
     col.into()
 }
 
-fn tracks_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
+fn tracks_view(state: &AppState, p: Palette) -> Element<'_, Message> {
+    let visible = state.filtered_sorted_tracks();
+
+    let mut sort_row = Row::new().spacing(6).align_y(Alignment::Center);
+    for s in TrackSort::all() {
+        sort_row = sort_row.push(toggle_chip(
+            s.label(),
+            state.track_sort == s,
+            Message::SetTrackSort(s),
+            p,
+        ));
+    }
+    sort_row = sort_row.push(
+        button(
+            Row::new()
+                .spacing(4)
+                .align_y(Alignment::Center)
+                .push(icons::icon(icons::ARROW_UP_DOWN, 12.0, p.text_primary))
+                .push(text(state.track_sort_dir.label()).size(12)),
+        )
+        .on_press(Message::ToggleTrackSortDir)
+        .padding([6, 10])
+        .style(secondary_pill_button(p)),
+    );
+
+    let filter_bar = Row::new()
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .push(
+            text_input("Filter tracks…", &state.track_query)
+                .on_input(Message::TrackQueryChanged)
+                .padding([8, 12])
+                .size(13)
+                .width(Length::Fixed(220.0))
+                .style(input_style(p)),
+        )
+        .push(toggle_chip(
+            "Favorites",
+            state.track_favorites_only,
+            Message::ToggleTrackFavoritesOnly,
+            p,
+        ))
+        .push(toggle_chip(
+            "Lossless",
+            state.track_lossless_only,
+            Message::ToggleTrackLosslessOnly,
+            p,
+        ))
+        .push(
+            button(
+                Row::new()
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .push(icons::icon(icons::PLAY, 12.0, p.text_on_accent))
+                    .push(text("Play All").size(12)),
+            )
+            .on_press(Message::PlayVisibleTracks)
+            .padding([7, 14])
+            .style(primary_pill_button(p)),
+        )
+        .push(
+            button(
+                Row::new()
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .push(icons::icon(icons::SHUFFLE, 12.0, p.text_primary))
+                    .push(text("Shuffle").size(12)),
+            )
+            .on_press(Message::ShuffleVisibleTracks)
+            .padding([7, 14])
+            .style(secondary_pill_button(p)),
+        );
+
     let mut col = Column::new()
         .spacing(12)
-        .push(text("Tracks").size(24).color(p.text_primary))
         .push(
-            text(format!("{} cached tracks", state.all_tracks.len()))
-                .size(13)
-                .color(p.text_muted),
-        );
-    for track in state.all_tracks.iter().take(MAX_VISIBLE_ROWS) {
+            Row::new()
+                .align_y(Alignment::Center)
+                .push(
+                    Column::new()
+                        .spacing(2)
+                        .width(Length::Fill)
+                        .push(text("Tracks").size(24).color(p.text_primary))
+                        .push(
+                            text(format!(
+                                "{} of {} tracks",
+                                visible.len(),
+                                state.all_tracks.len()
+                            ))
+                            .size(13)
+                            .color(p.text_muted),
+                        ),
+                )
+                .push(filter_bar),
+        )
+        .push(sort_row);
+
+    for track in visible.into_iter().take(MAX_VISIBLE_ROWS) {
         col = col.push(track_row(state, track, p));
     }
     col.into()
 }
 
-fn random_mix_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
+/// Configurable Random Mix builder + Lucky Mix (server random).
+fn random_mix_view(state: &AppState, p: Palette) -> Element<'_, Message> {
+    let preview = state.build_configured_mix();
+    let mut count_row = Row::new().spacing(8);
+    for count in [15_usize, 30, 50, 100] {
+        let label = match count {
+            15 => "15",
+            30 => "30",
+            50 => "50",
+            _ => "100",
+        };
+        count_row = count_row.push(toggle_chip(
+            label,
+            state.mix_count == count,
+            Message::SetMixCount(count),
+            p,
+        ));
+    }
+
+    let genres = state.available_genres();
+    let mut genre_row = Row::new().spacing(6);
+    genre_row = genre_row.push(toggle_chip(
+        "Any Genre",
+        state.mix_genre.is_none(),
+        Message::SetMixGenre(None),
+        p,
+    ));
+    for g in genres.into_iter().take(8) {
+        let active = state
+            .mix_genre
+            .as_deref()
+            .is_some_and(|sel| sel.eq_ignore_ascii_case(&g));
+        let btn = button(text(g.clone()).size(12))
+            .on_press(Message::SetMixGenre(Some(g)))
+            .padding([6, 12]);
+        genre_row = genre_row.push(if active {
+            btn.style(primary_pill_button(p))
+        } else {
+            btn.style(secondary_pill_button(p))
+        });
+    }
+
+    let card = container(
+        Column::new()
+            .spacing(14)
+            .push(text("Mix Size").size(12).color(p.text_secondary))
+            .push(count_row)
+            .push(text("Genre Filter").size(12).color(p.text_secondary))
+            .push(
+                scrollable(genre_row).direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new().width(0).scroller_width(0),
+                )),
+            )
+            .push(
+                Row::new()
+                    .spacing(12)
+                    .align_y(Alignment::End)
+                    .push(
+                        Column::new()
+                            .spacing(6)
+                            .width(Length::Fixed(130.0))
+                            .push(text("Year From").size(12).color(p.text_secondary))
+                            .push(
+                                text_input("e.g. 1990", &state.mix_year_from)
+                                    .on_input(Message::MixYearFromChanged)
+                                    .padding([8, 12])
+                                    .size(13)
+                                    .style(input_style(p)),
+                            ),
+                    )
+                    .push(
+                        Column::new()
+                            .spacing(6)
+                            .width(Length::Fixed(130.0))
+                            .push(text("Year To").size(12).color(p.text_secondary))
+                            .push(
+                                text_input("e.g. 2026", &state.mix_year_to)
+                                    .on_input(Message::MixYearToChanged)
+                                    .padding([8, 12])
+                                    .size(13)
+                                    .style(input_style(p)),
+                            ),
+                    )
+                    .push(toggle_chip(
+                        "Favorites Only",
+                        state.mix_favorites_only,
+                        Message::ToggleMixFavorites,
+                        p,
+                    ))
+                    .push(toggle_chip(
+                        "Lossless Only",
+                        state.mix_lossless_only,
+                        Message::ToggleMixLossless,
+                        p,
+                    )),
+            )
+            .push(
+                Row::new()
+                    .spacing(10)
+                    .align_y(Alignment::Center)
+                    .push(
+                        button(
+                            Row::new()
+                                .spacing(8)
+                                .align_y(Alignment::Center)
+                                .push(icons::icon(icons::SHUFFLE, 14.0, p.text_on_accent))
+                                .push(text(format!("Play Mix ({})", preview.len())).size(13)),
+                        )
+                        .on_press(Message::StartConfiguredMix)
+                        .padding([10, 20])
+                        .style(primary_pill_button(p)),
+                    )
+                    .push(
+                        button(text("Enqueue Mix").size(13))
+                            .on_press(Message::EnqueueConfiguredMix)
+                            .padding([10, 18])
+                            .style(secondary_pill_button(p)),
+                    )
+                    .push(
+                        button(
+                            Row::new()
+                                .spacing(6)
+                                .align_y(Alignment::Center)
+                                .push(icons::icon(icons::SPARKLES, 14.0, p.accent))
+                                .push(text("Lucky Mix (Server)").size(13)),
+                        )
+                        .on_press(Message::StartLuckyMix)
+                        .padding([10, 18])
+                        .style(secondary_pill_button(p)),
+                    ),
+            ),
+    )
+    .padding(22)
+    .width(Length::Fill)
+    .style(move |_| card_surface(p));
+
     Column::new()
         .spacing(16)
         .push(text("Random Mix").size(24).color(p.text_primary))
         .push(
-            text("Start an instant shuffled mix from your cached library.")
+            text("Build a tailored mix by genre, year range, favorites, and lossless format.")
                 .size(13)
                 .color(p.text_muted),
         )
-        .push(
-            button(
-                Row::new()
-                    .spacing(8)
-                    .align_y(Alignment::Center)
-                    .push(icons::icon(icons::SHUFFLE, 15.0, p.text_on_accent))
-                    .push(text("Start Random Mix").size(13)),
-            )
-            .on_press(Message::PlayRandomMix)
-            .padding([10, 22])
-            .style(primary_pill_button(p)),
-        )
-        .push(
-            text(format!("{} tracks available", state.all_tracks.len()))
-                .size(12)
-                .color(p.text_muted),
-        )
+        .push(card)
         .into()
 }
 
-fn artists_grid_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
-    let mut col = Column::new()
-        .spacing(14)
-        .push(text("Artists").size(24).color(p.text_primary))
-        .push(
-            text(format!("{} artists", state.artists.len()))
-                .size(13)
-                .color(p.text_muted),
-        );
+fn artists_grid_view(state: &AppState, p: Palette) -> Element<'_, Message> {
+    let visible = state.filtered_sorted_artists();
 
-    for artist in state.artists.iter().take(MAX_VISIBLE_ROWS) {
+    let mut sort_row = Row::new().spacing(6).align_y(Alignment::Center);
+    for s in ArtistSort::all() {
+        sort_row = sort_row.push(toggle_chip(
+            s.label(),
+            state.artist_sort == s,
+            Message::SetArtistSort(s),
+            p,
+        ));
+    }
+
+    let filter_bar = Row::new()
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .push(
+            text_input("Filter artists…", &state.artist_query)
+                .on_input(Message::ArtistQueryChanged)
+                .padding([8, 12])
+                .size(13)
+                .width(Length::Fixed(220.0))
+                .style(input_style(p)),
+        )
+        .push(toggle_chip(
+            "Favorites",
+            state.artist_favorites_only,
+            Message::ToggleArtistFavoritesOnly,
+            p,
+        ));
+
+    let mut col = Column::new()
+        .spacing(12)
+        .push(
+            Row::new()
+                .align_y(Alignment::Center)
+                .push(
+                    Column::new()
+                        .spacing(2)
+                        .width(Length::Fill)
+                        .push(text("Artists").size(24).color(p.text_primary))
+                        .push(
+                            text(format!(
+                                "{} of {} artists",
+                                visible.len(),
+                                state.artists.len()
+                            ))
+                            .size(13)
+                            .color(p.text_muted),
+                        ),
+                )
+                .push(filter_bar),
+        )
+        .push(sort_row);
+
+    for artist in visible.into_iter().take(MAX_VISIBLE_ROWS) {
         let subtitle = artist
             .album_count
             .map_or_else(String::new, |c| format!("{c} albums"));
@@ -1444,7 +1872,12 @@ fn album_detail_view<'a>(
         meta = meta.push(format_pill(year.to_string(), p));
     }
     if let Some(genre) = album.and_then(|a| a.genre.as_ref()) {
-        meta = meta.push(format_pill(genre.clone(), p));
+        meta = meta.push(
+            button(text(genre).size(11).color(p.accent))
+                .on_press(Message::OpenGenreDetail(genre.clone()))
+                .padding([3, 8])
+                .style(secondary_pill_button(p)),
+        );
     }
 
     let header = Row::new()
@@ -1498,34 +1931,104 @@ fn album_detail_view<'a>(
     col.into()
 }
 
-fn genres_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
-    let mut genres: Vec<String> = state
-        .all_albums
-        .iter()
-        .filter_map(|a| a.genre.clone())
-        .filter(|g| !g.is_empty())
-        .collect();
-    genres.sort();
-    genres.dedup();
+fn genres_view(state: &AppState, p: Palette) -> Element<'_, Message> {
+    let genres = state.available_genres();
 
     let mut col = Column::new()
         .spacing(14)
         .push(text("Genres").size(24).color(p.text_primary))
         .push(
-            text(format!("{} genres", genres.len()))
+            text(format!("{} genres — click one to explore", genres.len()))
                 .size(13)
                 .color(p.text_muted),
         );
 
     let mut chips = Row::new().spacing(8);
     for (idx, genre) in genres.into_iter().take(60).enumerate() {
-        chips = chips.push(format_pill(genre, p));
+        chips = chips.push(
+            button(text(genre.clone()).size(12).color(p.accent))
+                .on_press(Message::OpenGenreDetail(genre))
+                .padding([7, 14])
+                .style(secondary_pill_button(p)),
+        );
         if idx % 6 == 5 {
             col = col.push(chips);
             chips = Row::new().spacing(8);
         }
     }
     col = col.push(chips);
+    col.into()
+}
+
+fn genre_detail_view<'a>(state: &'a AppState, genre: &'a str, p: Palette) -> Element<'a, Message> {
+    let albums: Vec<&Album> = state
+        .all_albums
+        .iter()
+        .filter(|a| {
+            a.genre
+                .as_deref()
+                .is_some_and(|g| g.eq_ignore_ascii_case(genre))
+        })
+        .collect();
+    let album_ids: std::collections::HashSet<&psyonic_core::AlbumId> =
+        albums.iter().map(|a| &a.id).collect();
+    let tracks: Vec<&Track> = state
+        .all_tracks
+        .iter()
+        .filter(|t| t.album_id.as_ref().is_some_and(|id| album_ids.contains(id)))
+        .collect();
+
+    let mut col = Column::new().spacing(16).push(
+        Row::new()
+            .align_y(Alignment::Center)
+            .push(
+                Column::new()
+                    .spacing(2)
+                    .width(Length::Fill)
+                    .push(text(genre).size(26).color(p.text_primary))
+                    .push(
+                        text(format!("{} albums · {} tracks", albums.len(), tracks.len()))
+                            .size(13)
+                            .color(p.text_muted),
+                    ),
+            )
+            .push(
+                button(
+                    Row::new()
+                        .spacing(6)
+                        .align_y(Alignment::Center)
+                        .push(icons::icon(icons::PLAY, 12.0, p.text_on_accent))
+                        .push(text("Play Genre").size(13)),
+                )
+                .on_press(Message::PlayGenre(genre.to_owned()))
+                .padding([9, 18])
+                .style(primary_pill_button(p)),
+            ),
+    );
+
+    if !albums.is_empty() {
+        col = col.push(section_caption("ALBUMS", p));
+        let mut grid = Row::new().spacing(14);
+        let total = albums.len().min(20);
+        for (idx, album) in albums.into_iter().take(20).enumerate() {
+            grid = grid.push(album_grid_card(state, album, p));
+            if idx % 5 == 4 {
+                col = col.push(grid);
+                grid = Row::new().spacing(14);
+            }
+        }
+        if !total.is_multiple_of(5) {
+            col = col.push(grid);
+        }
+    }
+
+    if !tracks.is_empty() {
+        col = col.push(section_caption("TRACKS", p));
+        for track in tracks.into_iter().take(100) {
+            col = col.push(track_row(state, track, p));
+        }
+    }
+
     col.into()
 }
 
@@ -1549,6 +2052,7 @@ fn favorites_view(state: &AppState, p: Palette) -> Element<'_, Message> {
 
     if !fav_albums.is_empty() {
         col = col.push(section_caption("FAVORITE ALBUMS", p));
+        let total = fav_albums.len().min(20);
         let mut grid = Row::new().spacing(14);
         for (idx, album) in fav_albums.into_iter().take(20).enumerate() {
             grid = grid.push(album_grid_card(state, album, p));
@@ -1557,7 +2061,9 @@ fn favorites_view(state: &AppState, p: Palette) -> Element<'_, Message> {
                 grid = Row::new().spacing(14);
             }
         }
-        col = col.push(grid);
+        if !total.is_multiple_of(5) {
+            col = col.push(grid);
+        }
     }
 
     if !fav_tracks.is_empty() {
@@ -1570,8 +2076,11 @@ fn favorites_view(state: &AppState, p: Palette) -> Element<'_, Message> {
     col.into()
 }
 
-/// Playlists grid + full CRUD management (Create, Rename, Public/Private, Delete, Remove track).
+/// Playlists grid with full sorting (`Name`, `Newest`, `Oldest`, `Most Tracks`, `Duration`),
+/// ownership filter (`All`, `Mine`, `Public`, `Private`), search, CRUD, and song sorting/reordering.
 fn playlists_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
+    let visible_playlists = state.filtered_sorted_playlists();
+
     let create_bar = Row::new()
         .spacing(10)
         .align_y(Alignment::Center)
@@ -1579,9 +2088,9 @@ fn playlists_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
             text_input("New playlist name…", &state.new_playlist_name)
                 .on_input(Message::NewPlaylistNameChanged)
                 .on_submit(Message::CreatePlaylist)
-                .padding([9, 14])
+                .padding([8, 12])
                 .size(13)
-                .width(Length::Fixed(280.0))
+                .width(Length::Fixed(220.0))
                 .style(input_style(p)),
         )
         .push(
@@ -1590,85 +2099,143 @@ fn playlists_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
                     .spacing(6)
                     .align_y(Alignment::Center)
                     .push(icons::icon(icons::PLUS, 14.0, p.text_on_accent))
-                    .push(text("Create Playlist").size(13)),
+                    .push(text("Create").size(13)),
             )
             .on_press(Message::CreatePlaylist)
-            .padding([9, 18])
+            .padding([8, 16])
             .style(primary_pill_button(p)),
         );
 
-    let mut col = Column::new().spacing(16).push(
-        Row::new()
-            .align_y(Alignment::Center)
-            .push(
-                Column::new()
-                    .spacing(2)
-                    .width(Length::Fill)
-                    .push(text("Playlists").size(24).color(p.text_primary))
-                    .push(
-                        text(format!("{} playlists", state.playlists.len()))
+    let mut ownership_row = Row::new().spacing(6).align_y(Alignment::Center);
+    for f in PlaylistOwnershipFilter::all() {
+        ownership_row = ownership_row.push(toggle_chip(
+            f.label(),
+            state.playlist_ownership_filter == f,
+            Message::SetPlaylistOwnershipFilter(f),
+            p,
+        ));
+    }
+
+    let mut sort_row = Row::new()
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .push(text("Sort:").size(11).color(p.text_muted));
+    for s in PlaylistListSort::all() {
+        sort_row = sort_row.push(toggle_chip(
+            s.label(),
+            state.playlist_list_sort == s,
+            Message::SetPlaylistListSort(s),
+            p,
+        ));
+    }
+
+    let list_toolbar = Row::new()
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .push(
+            text_input("Filter playlists…", &state.playlist_list_query)
+                .on_input(Message::PlaylistListQueryChanged)
+                .padding([7, 12])
+                .size(12)
+                .width(Length::Fixed(200.0))
+                .style(input_style(p)),
+        )
+        .push(ownership_row)
+        .push(Space::new().width(Length::Fill))
+        .push(sort_row);
+
+    let mut col = Column::new()
+        .spacing(14)
+        .push(
+            Row::new()
+                .align_y(Alignment::Center)
+                .push(
+                    Column::new()
+                        .spacing(2)
+                        .width(Length::Fill)
+                        .push(text("Playlists").size(24).color(p.text_primary))
+                        .push(
+                            text(format!(
+                                "{} of {} playlists",
+                                visible_playlists.len(),
+                                state.playlists.len()
+                            ))
                             .size(13)
                             .color(p.text_muted),
-                    ),
-            )
-            .push(create_bar),
-    );
+                        ),
+                )
+                .push(create_bar),
+        )
+        .push(list_toolbar);
 
-    if state.playlists.is_empty() {
-        return col
-            .push(
-                text("No playlists yet. Create one above or sync from your server.")
-                    .size(13)
-                    .color(p.text_muted),
-            )
-            .into();
-    }
-
-    let mut grid = Row::new().spacing(14);
-    for (idx, pl) in state.playlists.iter().take(MAX_VISIBLE_ROWS).enumerate() {
-        let card_content = Column::new()
-            .spacing(8)
-            .width(Length::Fixed(156.0))
-            .push(cover_art_box(
-                state,
-                pl.cover_art_id.as_ref(),
-                156.0,
-                10.0,
-                p,
-            ))
-            .push(
-                text(truncate_chars(&pl.name, 22))
-                    .size(13)
-                    .color(p.text_primary),
-            )
-            .push(
-                Row::new()
-                    .spacing(6)
-                    .align_y(Alignment::Center)
-                    .push(icons::icon(
-                        if pl.public { icons::GLOBE } else { icons::LOCK },
-                        11.0,
-                        p.text_muted,
-                    ))
-                    .push(
-                        text(format!("{} tracks", pl.track_count))
-                            .size(11)
-                            .color(p.text_muted),
-                    ),
-            );
-        grid = grid.push(
-            button(card_content)
-                .on_press(Message::PlaylistSelected(pl.id.clone()))
-                .padding(10)
-                .style(album_card_button(p)),
+    if visible_playlists.is_empty() {
+        col = col.push(
+            text("No playlists match your filter. Create one above or adjust filters.")
+                .size(13)
+                .color(p.text_muted),
         );
-        if idx % 4 == 3 {
-            col = col.push(grid);
-            grid = Row::new().spacing(14);
+    } else {
+        let total = visible_playlists.len().min(MAX_VISIBLE_ROWS);
+        let mut grid = Row::new().spacing(14);
+        for (idx, pl) in visible_playlists
+            .into_iter()
+            .take(MAX_VISIBLE_ROWS)
+            .enumerate()
+        {
+            let created_short = pl
+                .created
+                .as_deref()
+                .and_then(|c| c.get(..10))
+                .unwrap_or("");
+            let sub = if created_short.is_empty() {
+                format!(
+                    "{} tracks · {}",
+                    pl.track_count,
+                    format_hours_mins(pl.duration_ms)
+                )
+            } else {
+                format!("{} tracks · {created_short}", pl.track_count)
+            };
+            let card_content = Column::new()
+                .spacing(8)
+                .width(Length::Fixed(156.0))
+                .push(cover_art_box(
+                    state,
+                    pl.cover_art_id.as_ref(),
+                    156.0,
+                    10.0,
+                    p,
+                ))
+                .push(
+                    text(truncate_chars(&pl.name, 22))
+                        .size(13)
+                        .color(p.text_primary),
+                )
+                .push(
+                    Row::new()
+                        .spacing(6)
+                        .align_y(Alignment::Center)
+                        .push(icons::icon(
+                            if pl.public { icons::GLOBE } else { icons::LOCK },
+                            11.0,
+                            p.text_muted,
+                        ))
+                        .push(text(sub).size(11).color(p.text_muted)),
+                );
+            grid = grid.push(
+                button(card_content)
+                    .on_press(Message::PlaylistSelected(pl.id.clone()))
+                    .padding(10)
+                    .style(album_card_button(p)),
+            );
+            if idx % 4 == 3 {
+                col = col.push(grid);
+                grid = Row::new().spacing(14);
+            }
         }
-    }
-    if !state.playlists.len().is_multiple_of(4) {
-        col = col.push(grid);
+        if !total.is_multiple_of(4) {
+            col = col.push(grid);
+        }
     }
 
     if let Some(ref selected_id) = state.selected_playlist
@@ -1698,6 +2265,37 @@ fn playlists_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
                 .style(secondary_pill_button(p))
                 .into()
         };
+
+        let mut song_sort_row = Row::new().spacing(6).align_y(Alignment::Center);
+        for s in PlaylistTrackSort::all() {
+            song_sort_row = song_sort_row.push(toggle_chip(
+                s.label(),
+                state.playlist_track_sort == s,
+                Message::SetPlaylistTrackSort(s),
+                p,
+            ));
+        }
+        let dir_label = if state.playlist_track_sort == PlaylistTrackSort::Position {
+            if state.playlist_track_sort_dir == SortDir::Desc {
+                "Newest → Oldest"
+            } else {
+                "Oldest → Newest"
+            }
+        } else {
+            state.playlist_track_sort_dir.label()
+        };
+        song_sort_row = song_sort_row.push(
+            button(
+                Row::new()
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .push(icons::icon(icons::ARROW_UP_DOWN, 12.0, p.text_primary))
+                    .push(text(dir_label).size(12)),
+            )
+            .on_press(Message::TogglePlaylistTrackSortDir)
+            .padding([6, 10])
+            .style(secondary_pill_button(p)),
+        );
 
         let controls = container(
             Column::new()
@@ -1757,9 +2355,9 @@ fn playlists_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
                                     .spacing(6)
                                     .align_y(Alignment::Center)
                                     .push(icons::icon(icons::PLAY, 12.0, p.text_on_accent))
-                                    .push(text("Play All").size(12)),
+                                    .push(text("Play Sorted").size(12)),
                             )
-                            .on_press(Message::PlayPlaylistTracks)
+                            .on_press(Message::PlaySortedPlaylistTracks)
                             .padding([8, 16])
                             .style(primary_pill_button(p)),
                         )
@@ -1768,8 +2366,18 @@ fn playlists_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
                                 .on_press(Message::EnqueuePlaylistTracks)
                                 .padding([8, 16])
                                 .style(secondary_pill_button(p)),
+                        )
+                        .push(Space::new().width(Length::Fill))
+                        .push(
+                            text_input("Filter songs…", &state.playlist_track_query)
+                                .on_input(Message::PlaylistTrackQueryChanged)
+                                .padding([7, 12])
+                                .size(12)
+                                .width(Length::Fixed(200.0))
+                                .style(input_style(p)),
                         ),
-                ),
+                )
+                .push(song_sort_row),
         )
         .padding(16)
         .width(Length::Fill)
@@ -1777,24 +2385,51 @@ fn playlists_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
 
         col = col.push(horizontal_divider(p)).push(controls);
 
-        for (idx, track) in state
-            .playlist_tracks
-            .iter()
-            .take(MAX_VISIBLE_ROWS)
-            .enumerate()
-        {
-            col = col.push(
-                Row::new()
-                    .spacing(6)
-                    .align_y(Alignment::Center)
-                    .push(container(track_row(state, track, p)).width(Length::Fill))
-                    .push(
-                        button(icons::icon(icons::CLOSE, 13.0, p.text_muted))
-                            .on_press(Message::RemovePlaylistTrack(idx))
-                            .padding([6, 8])
-                            .style(ghost_button(p, false)),
-                    ),
+        let displayed = state.filtered_sorted_playlist_tracks();
+        let can_reorder = state.playlist_track_sort == PlaylistTrackSort::Position
+            && state.playlist_track_sort_dir == SortDir::Asc
+            && state.playlist_track_query.trim().is_empty();
+        let pl_len = state.playlist_tracks.len();
+
+        for (orig_idx, track) in displayed.into_iter().take(MAX_VISIBLE_ROWS) {
+            let mut row = Row::new()
+                .spacing(4)
+                .align_y(Alignment::Center)
+                .push(container(track_row(state, track, p)).width(Length::Fill));
+
+            if can_reorder {
+                let up_btn = button(icons::icon(icons::ARROW_UP, 12.0, p.text_muted))
+                    .padding([5, 5])
+                    .style(ghost_button(p, false));
+                let up_btn = if orig_idx > 0 {
+                    up_btn.on_press(Message::MovePlaylistTrack {
+                        from: orig_idx,
+                        to: orig_idx - 1,
+                    })
+                } else {
+                    up_btn
+                };
+                let down_btn = button(icons::icon(icons::ARROW_DOWN, 12.0, p.text_muted))
+                    .padding([5, 5])
+                    .style(ghost_button(p, false));
+                let down_btn = if orig_idx + 1 < pl_len {
+                    down_btn.on_press(Message::MovePlaylistTrack {
+                        from: orig_idx,
+                        to: orig_idx + 1,
+                    })
+                } else {
+                    down_btn
+                };
+                row = row.push(up_btn).push(down_btn);
+            }
+
+            row = row.push(
+                button(icons::icon(icons::CLOSE, 13.0, p.text_muted))
+                    .on_press(Message::RemovePlaylistTrack(orig_idx))
+                    .padding([5, 6])
+                    .style(ghost_button(p, false)),
             );
+            col = col.push(row);
         }
     }
     col.into()
@@ -1950,7 +2585,12 @@ fn equalizer_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
         .push(
             Row::new()
                 .align_y(Alignment::Center)
-                .push(text("Equalizer").size(24).color(p.text_primary).width(Length::Fill))
+                .push(
+                    text("Equalizer")
+                        .size(24)
+                        .color(p.text_primary)
+                        .width(Length::Fill),
+                )
                 .push(toggle_btn),
         )
         .push(
@@ -1968,29 +2608,144 @@ fn equalizer_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
         .into()
 }
 
-fn statistics_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
+/// Rich Statistics dashboard with codec breakdown, top genres, and top artists.
+fn statistics_view(state: &AppState, p: Palette) -> Element<'_, Message> {
+    let total_duration_ms: u64 = state
+        .all_tracks
+        .iter()
+        .fold(0_u64, |acc, t| acc.saturating_add(t.duration_ms));
+    let total_bytes: u64 = state.all_tracks.iter().fold(0_u64, |acc, t| {
+        acc.saturating_add(t.size_bytes.unwrap_or(0))
+    });
+    #[allow(clippy::cast_precision_loss)]
+    let total_gb = total_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    let fav_count = state.all_tracks.iter().filter(|t| t.starred).count();
+    let lossless_count = state.all_tracks.iter().filter(|t| t.is_lossless()).count();
+    let lossless_pct = if state.all_tracks.is_empty() {
+        0
+    } else {
+        (lossless_count * 100) / state.all_tracks.len()
+    };
+
+    let mut codec_counts: HashMap<String, usize> = HashMap::new();
+    for track in &state.all_tracks {
+        let key = track
+            .suffix
+            .as_deref()
+            .unwrap_or("unknown")
+            .to_ascii_uppercase();
+        *codec_counts.entry(key).or_insert(0) += 1;
+    }
+    let mut codecs: Vec<(String, usize)> = codec_counts.into_iter().collect();
+    codecs.sort_by_key(|b| std::cmp::Reverse(b.1));
+
+    let mut codec_col = Column::new()
+        .spacing(8)
+        .push(text("Codec Breakdown").size(15).color(p.text_primary));
+    for (name, count) in codecs.into_iter().take(8) {
+        codec_col = codec_col.push(
+            Row::new()
+                .align_y(Alignment::Center)
+                .push(text(name).size(13).color(p.accent).width(Length::Fill))
+                .push(text(format!("{count} tracks")).size(12).color(p.text_muted)),
+        );
+    }
+
+    let mut genre_counts: HashMap<String, usize> = HashMap::new();
+    for album in &state.all_albums {
+        if let Some(ref g) = album.genre
+            && !g.trim().is_empty()
+        {
+            *genre_counts.entry(g.clone()).or_insert(0) += 1;
+        }
+    }
+    let mut top_genres: Vec<(String, usize)> = genre_counts.into_iter().collect();
+    top_genres.sort_by_key(|b| std::cmp::Reverse(b.1));
+
+    let mut genre_col = Column::new()
+        .spacing(6)
+        .push(text("Top Genres").size(15).color(p.text_primary));
+    for (g, count) in top_genres.into_iter().take(8) {
+        genre_col = genre_col.push(
+            button(
+                Row::new()
+                    .align_y(Alignment::Center)
+                    .push(text(g.clone()).size(13).width(Length::Fill))
+                    .push(text(format!("{count} albums")).size(12).color(p.text_muted)),
+            )
+            .on_press(Message::OpenGenreDetail(g))
+            .padding([5, 8])
+            .width(Length::Fill)
+            .style(track_row_button(p, false)),
+        );
+    }
+
     Column::new()
         .spacing(16)
         .push(text("Statistics").size(24).color(p.text_primary))
         .push(
             Row::new()
                 .spacing(14)
-                .push(stat_card("Artists", state.artists.len(), p))
-                .push(stat_card("Albums", state.all_albums.len(), p))
-                .push(stat_card("Tracks", state.all_tracks.len(), p))
-                .push(stat_card("Playlists", state.playlists.len(), p)),
+                .push(stat_card_str("Artists", state.artists.len().to_string(), p))
+                .push(stat_card_str(
+                    "Albums",
+                    state.all_albums.len().to_string(),
+                    p,
+                ))
+                .push(stat_card_str(
+                    "Tracks",
+                    state.all_tracks.len().to_string(),
+                    p,
+                ))
+                .push(stat_card_str(
+                    "Playlists",
+                    state.playlists.len().to_string(),
+                    p,
+                )),
+        )
+        .push(
+            Row::new()
+                .spacing(14)
+                .push(stat_card_str(
+                    "Total Duration",
+                    format_hours_mins(total_duration_ms),
+                    p,
+                ))
+                .push(stat_card_str(
+                    "Library Size",
+                    format!("{total_gb:.2} GB"),
+                    p,
+                ))
+                .push(stat_card_str("Favorites", fav_count.to_string(), p))
+                .push(stat_card_str("Lossless", format!("{lossless_pct}%"), p)),
+        )
+        .push(
+            Row::new()
+                .spacing(14)
+                .push(
+                    container(codec_col)
+                        .padding(18)
+                        .width(Length::Fill)
+                        .style(move |_| card_surface(p)),
+                )
+                .push(
+                    container(genre_col)
+                        .padding(18)
+                        .width(Length::Fill)
+                        .style(move |_| card_surface(p)),
+                ),
         )
         .into()
 }
 
-fn stat_card<'a>(label: &'static str, count: usize, p: Palette) -> Element<'a, Message> {
+fn stat_card_str<'a>(label: &'static str, value: String, p: Palette) -> Element<'a, Message> {
     container(
         Column::new()
             .spacing(6)
-            .push(text(count.to_string()).size(28).color(p.accent))
+            .push(text(value).size(26).color(p.accent))
             .push(text(label).size(12).color(p.text_muted)),
     )
-    .padding([18, 22])
+    .padding([16, 20])
     .width(Length::Fill)
     .style(move |_| card_surface(p))
     .into()
@@ -2026,22 +2781,6 @@ fn search_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
         }
     }
     col.into()
-}
-
-fn toggle_chip<'a>(
-    label: &'static str,
-    active: bool,
-    on_press: Message,
-    p: Palette,
-) -> Element<'a, Message> {
-    let btn = button(text(label).size(12))
-        .on_press(on_press)
-        .padding([7, 14]);
-    if active {
-        btn.style(primary_pill_button(p)).into()
-    } else {
-        btn.style(secondary_pill_button(p)).into()
-    }
 }
 
 fn settings_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
@@ -2214,6 +2953,115 @@ fn settings_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
     .width(Length::Fill)
     .style(move |_| card_surface(p));
 
+    let sleep_row = Row::new()
+        .spacing(8)
+        .push(toggle_chip(
+            "Off",
+            state.sleep_timer_remaining_secs.is_none(),
+            Message::SetSleepTimerMinutes(None),
+            p,
+        ))
+        .push(toggle_chip(
+            "15m",
+            false,
+            Message::SetSleepTimerMinutes(Some(15)),
+            p,
+        ))
+        .push(toggle_chip(
+            "30m",
+            false,
+            Message::SetSleepTimerMinutes(Some(30)),
+            p,
+        ))
+        .push(toggle_chip(
+            "45m",
+            false,
+            Message::SetSleepTimerMinutes(Some(45)),
+            p,
+        ))
+        .push(toggle_chip(
+            "60m",
+            false,
+            Message::SetSleepTimerMinutes(Some(60)),
+            p,
+        ));
+
+    #[allow(clippy::cast_precision_loss)]
+    let cache_mib = state.cover_cache_bytes as f64 / (1024.0 * 1024.0);
+    let cache_card = container(
+        Column::new()
+            .spacing(12)
+            .push(
+                text("Local Cache & Sleep Timer")
+                    .size(16)
+                    .color(p.text_primary),
+            )
+            .push(
+                Row::new()
+                    .spacing(14)
+                    .align_y(Alignment::Center)
+                    .push(
+                        text(format!(
+                            "Cover Cache: {cache_mib:.1} MiB · Offline Tracks: {}",
+                            state.offline_track_ids.len()
+                        ))
+                        .size(13)
+                        .color(p.text_secondary)
+                        .width(Length::Fill),
+                    )
+                    .push(
+                        button(text("Clear Cover Cache").size(12))
+                            .on_press(Message::ClearCoverCache)
+                            .padding([7, 14])
+                            .style(secondary_pill_button(p)),
+                    ),
+            )
+            .push(text("Sleep Timer").size(12).color(p.text_secondary))
+            .push(sleep_row),
+    )
+    .padding(20)
+    .width(Length::Fill)
+    .style(move |_| card_surface(p));
+
+    let mut servers_col = Column::new()
+        .spacing(10)
+        .push(text("Saved Servers").size(16).color(p.text_primary));
+    for srv in &state.servers {
+        let is_active = state.active_server_id.as_ref() == Some(&srv.id);
+        let mut srow = Row::new()
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .push(icons::icon(icons::SERVER, 15.0, p.accent))
+            .push(
+                Column::new()
+                    .spacing(2)
+                    .width(Length::Fill)
+                    .push(text(&srv.name).size(13).color(p.text_primary))
+                    .push(
+                        text(format!("{} ({})", srv.base_url, srv.username))
+                            .size(11)
+                            .color(p.text_muted),
+                    ),
+            );
+        if is_active {
+            srow = srow.push(format_pill(String::from("Active"), p));
+        } else {
+            srow = srow.push(
+                button(text("Switch").size(12))
+                    .on_press(Message::SwitchServer(srv.id.clone()))
+                    .padding([6, 12])
+                    .style(secondary_pill_button(p)),
+            );
+        }
+        srow = srow.push(
+            button(icons::icon(icons::TRASH, 13.0, p.danger))
+                .on_press(Message::DeleteServer(srv.id.clone()))
+                .padding([6, 8])
+                .style(ghost_button(p, false)),
+        );
+        servers_col = servers_col.push(srow);
+    }
+
     Column::new()
         .spacing(20)
         .push(text("Settings").size(24).color(p.text_primary))
@@ -2234,11 +3082,18 @@ fn settings_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
             .style(move |_| card_surface(p)),
         )
         .push(branding_card)
+        .push(cache_card)
+        .push(
+            container(servers_col)
+                .padding(20)
+                .width(Length::Fill)
+                .style(move |_| card_surface(p)),
+        )
         .push(
             container(
                 Column::new()
                     .spacing(12)
-                    .push(text("Server Connection").size(16).color(p.text_primary))
+                    .push(text("Add / Update Server").size(16).color(p.text_primary))
                     .push(labeled_input(
                         "Server Name",
                         "My Navidrome",
@@ -2287,13 +3142,14 @@ fn settings_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
 
 fn track_row<'a>(state: &'a AppState, track: &'a Track, p: Palette) -> Element<'a, Message> {
     let is_playing = state.active_track_id.as_ref() == Some(&track.id);
+    let is_offline = state.offline_track_ids.contains(&track.id);
     let num = track
         .track_number
         .map_or_else(|| String::from("·"), |n| n.to_string());
     let title_color = if is_playing { p.accent } else { p.text_primary };
 
     Row::new()
-        .spacing(4)
+        .spacing(2)
         .align_y(Alignment::Center)
         .push(
             button(
@@ -2305,6 +3161,13 @@ fn track_row<'a>(state: &'a AppState, track: &'a Track, p: Palette) -> Element<'
                             .width(Length::Fixed(24.0))
                             .center_x(Length::Fixed(24.0)),
                     )
+                    .push(cover_art_box(
+                        state,
+                        track.cover_art_id.as_ref(),
+                        36.0,
+                        6.0,
+                        p,
+                    ))
                     .push(
                         Column::new()
                             .width(Length::Fill)
@@ -2338,25 +3201,45 @@ fn track_row<'a>(state: &'a AppState, track: &'a Track, p: Palette) -> Element<'
                 },
             ))
             .on_press(Message::ToggleTrackStar(track.id.clone()))
-            .padding([6, 6])
+            .padding([6, 5])
             .style(ghost_button(p, track.starred)),
         )
         .push(
-            button(icons::icon(icons::LIST_PLUS, 14.0, p.text_muted))
-                .on_press(Message::OpenAddToPlaylist(track.id.clone()))
-                .padding([6, 6])
+            button(icons::icon(icons::LIST_START, 13.0, p.text_muted))
+                .on_press(Message::PlayNextTrack(track.id.clone()))
+                .padding([6, 5])
                 .style(ghost_button(p, false)),
         )
         .push(
-            button(icons::icon(icons::PLUS, 14.0, p.text_muted))
+            button(icons::icon(icons::LIST_PLUS, 13.0, p.text_muted))
+                .on_press(Message::OpenAddToPlaylist(track.id.clone()))
+                .padding([6, 5])
+                .style(ghost_button(p, false)),
+        )
+        .push(
+            button(icons::icon(
+                if is_offline {
+                    icons::CHECK
+                } else {
+                    icons::DOWNLOAD
+                },
+                13.0,
+                if is_offline { p.positive } else { p.text_muted },
+            ))
+            .on_press(Message::DownloadTrackOffline(track.id.clone()))
+            .padding([6, 5])
+            .style(ghost_button(p, false)),
+        )
+        .push(
+            button(icons::icon(icons::PLUS, 13.0, p.text_muted))
                 .on_press(Message::EnqueueTrack(track.id.clone()))
-                .padding([6, 6])
+                .padding([6, 5])
                 .style(ghost_button(p, false)),
         )
         .into()
 }
 
-/// Right-hand Queue drawer (`300px`): optional codec strip, Now Playing card, Queue/Lyrics/Info.
+/// Right-hand Queue drawer (`300px`): optional codec strip, toolbar, Queue/Lyrics/Info.
 fn right_queue_panel(state: &AppState, p: Palette) -> Element<'_, Message> {
     let active_track = state.active_track();
     let codec_strip = active_track.map_or_else(
@@ -2430,14 +3313,16 @@ fn right_queue_panel(state: &AppState, p: Palette) -> Element<'_, Message> {
             p,
         ));
 
-    col = col
-        .push(
-            scrollable(container(body).padding([12, 12]).width(Length::Fill))
-                .width(Length::Fill)
-                .height(Length::Fill),
-        )
-        .push(horizontal_divider(p))
-        .push(tabs);
+    let body_scroll = scrollable(container(body).padding([12, 12]).width(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill);
+    let body_scroll = if state.queue_tab == QueueTab::Lyrics {
+        body_scroll.id(Id::new(QUEUE_LYRICS_SCROLL_ID))
+    } else {
+        body_scroll
+    };
+
+    col = col.push(body_scroll).push(horizontal_divider(p)).push(tabs);
 
     container(col)
         .width(Length::Fixed(300.0))
@@ -2469,7 +3354,71 @@ fn queue_tab_btn<'a>(
 }
 
 fn queue_tab_body<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
-    let mut col = Column::new().spacing(10);
+    let mut col = Column::new().spacing(8);
+
+    let toolbar = Row::new()
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .push(
+            text(format!(
+                "{} · {}",
+                state.queue.len(),
+                format_duration_ms(state.queue.total_duration_ms())
+            ))
+            .size(11)
+            .color(p.text_muted)
+            .width(Length::Fill),
+        )
+        .push(
+            button(icons::icon(icons::SHUFFLE, 13.0, p.text_secondary))
+                .on_press(Message::ShuffleQueue)
+                .padding([5, 6])
+                .style(ghost_button(p, false)),
+        )
+        .push(
+            button(icons::icon(
+                icons::SAVE,
+                13.0,
+                if state.save_queue_open {
+                    p.accent
+                } else {
+                    p.text_secondary
+                },
+            ))
+            .on_press(Message::ToggleSaveQueuePrompt)
+            .padding([5, 6])
+            .style(ghost_button(p, state.save_queue_open)),
+        )
+        .push(
+            button(icons::icon(icons::TRASH, 13.0, p.text_muted))
+                .on_press(Message::ClearQueue)
+                .padding([5, 6])
+                .style(ghost_button(p, false)),
+        );
+    col = col.push(toolbar);
+
+    if state.save_queue_open {
+        col = col.push(
+            Row::new()
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .push(
+                    text_input("Playlist name…", &state.save_queue_name)
+                        .on_input(Message::SaveQueueNameChanged)
+                        .on_submit(Message::SaveQueueAsPlaylist)
+                        .padding([6, 10])
+                        .size(12)
+                        .width(Length::Fill)
+                        .style(input_style(p)),
+                )
+                .push(
+                    button(text("Save").size(12))
+                        .on_press(Message::SaveQueueAsPlaylist)
+                        .padding([6, 12])
+                        .style(primary_pill_button(p)),
+                ),
+        );
+    }
 
     if let Some(current) = state.queue.current() {
         let cover_id = state.active_track().and_then(|t| t.cover_art_id.as_ref());
@@ -2510,6 +3459,7 @@ fn queue_tab_body<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
     }
 
     let current_idx = state.queue.current_index();
+    let total = state.queue.len();
     for (idx, item) in state
         .queue
         .items()
@@ -2520,9 +3470,25 @@ fn queue_tab_body<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
         if current_idx == Some(idx) {
             continue;
         }
+        let up_btn = button(icons::icon(icons::ARROW_UP, 11.0, p.text_muted))
+            .padding([3, 3])
+            .style(ghost_button(p, false));
+        let up_btn = if idx > 0 {
+            up_btn.on_press(Message::MoveQueueItemUp(idx))
+        } else {
+            up_btn
+        };
+        let down_btn = button(icons::icon(icons::ARROW_DOWN, 11.0, p.text_muted))
+            .padding([3, 3])
+            .style(ghost_button(p, false));
+        let down_btn = if idx + 1 < total {
+            down_btn.on_press(Message::MoveQueueItemDown(idx))
+        } else {
+            down_btn
+        };
         col = col.push(
             Row::new()
-                .spacing(4)
+                .spacing(2)
                 .align_y(Alignment::Center)
                 .push(
                     button(
@@ -2530,25 +3496,27 @@ fn queue_tab_body<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
                             .spacing(2)
                             .width(Length::Fill)
                             .push(
-                                text(truncate_chars(&item.title, 24))
+                                text(truncate_chars(&item.title, 20))
                                     .size(12)
                                     .color(p.text_primary),
                             )
                             .push(
-                                text(truncate_chars(&item.artist_name, 26))
+                                text(truncate_chars(&item.artist_name, 22))
                                     .size(11)
                                     .color(p.text_muted),
                             ),
                     )
                     .on_press(Message::SelectQueueItem(idx))
-                    .padding([6, 8])
+                    .padding([5, 6])
                     .width(Length::Fill)
                     .style(track_row_button(p, false)),
                 )
+                .push(up_btn)
+                .push(down_btn)
                 .push(
                     button(icons::icon(icons::CLOSE, 12.0, p.text_muted))
                         .on_press(Message::RemoveQueueItem(idx))
-                        .padding([4, 6])
+                        .padding([3, 4])
                         .style(ghost_button(p, false)),
                 ),
         );
@@ -2563,6 +3531,17 @@ fn info_tab_body<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
             .color(p.text_muted)
             .into();
     };
+    #[allow(clippy::cast_precision_loss)]
+    let size_mb = track.size_bytes.map_or_else(
+        || String::from("—"),
+        |b| format!("{:.2} MB", b as f64 / (1024.0 * 1024.0)),
+    );
+    let offline = if state.offline_track_ids.contains(&track.id) {
+        "Cached Offline"
+    } else {
+        "Streaming"
+    };
+
     Column::new()
         .spacing(8)
         .push(info_row("Title", &track.title, p))
@@ -2591,6 +3570,36 @@ fn info_tab_body<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
                 .map_or_else(|| String::from("—"), |s| format!("{s} Hz")),
             p,
         ))
+        .push(info_row(
+            "Bit Depth",
+            &track
+                .bit_depth
+                .map_or_else(|| String::from("—"), |b| format!("{b}-bit")),
+            p,
+        ))
+        .push(info_row(
+            "Channels",
+            &track
+                .channels
+                .map_or_else(|| String::from("—"), |c| c.to_string()),
+            p,
+        ))
+        .push(info_row("File Size", &size_mb, p))
+        .push(info_row(
+            "RG Track",
+            &track
+                .replay_gain_track_db
+                .map_or_else(|| String::from("—"), |g| format!("{g:+.2} dB")),
+            p,
+        ))
+        .push(info_row(
+            "RG Album",
+            &track
+                .replay_gain_album_db
+                .map_or_else(|| String::from("—"), |g| format!("{g:+.2} dB")),
+            p,
+        ))
+        .push(info_row("Source", offline, p))
         .into()
 }
 
@@ -2607,7 +3616,7 @@ fn info_row<'a>(label: &'static str, value: &str, p: Palette) -> Element<'a, Mes
         .into()
 }
 
-/// Single-row `72px` bottom player bar with favorite heart and fullscreen toggle.
+/// Single-row `72px` bottom player bar with favorite heart, mute toggle, sleep timer & fullscreen.
 fn player_bar(state: &AppState, p: Palette) -> Element<'_, Message> {
     let active_track = state.active_track();
     let (title, artist, cover_id, active_starred) = active_track.map_or_else(
@@ -2644,7 +3653,7 @@ fn player_bar(state: &AppState, p: Palette) -> Element<'_, Message> {
     )
     .on_press(Message::SelectSection(NavSection::NowPlaying))
     .padding(4)
-    .width(Length::Fixed(228.0))
+    .width(Length::Fixed(222.0))
     .style(ghost_button(p, false));
 
     let play_icon = if state.playback_state == PlaybackState::Playing {
@@ -2773,15 +3782,47 @@ fn player_bar(state: &AppState, p: Palette) -> Element<'_, Message> {
         icons::VOLUME
     };
     let volume = Row::new()
-        .spacing(8)
+        .spacing(6)
         .align_y(Alignment::Center)
-        .width(Length::Fixed(122.0))
-        .push(icons::icon(vol_icon, 16.0, p.text_secondary))
+        .width(Length::Fixed(128.0))
+        .push(
+            button(icons::icon(
+                vol_icon,
+                16.0,
+                if state.volume_percent == 0 {
+                    p.danger
+                } else {
+                    p.text_secondary
+                },
+            ))
+            .on_press(Message::ToggleMute)
+            .padding([4, 4])
+            .style(ghost_button(p, false)),
+        )
         .push(
             slider(0..=100, state.volume_percent, Message::VolumeChanged)
                 .width(Length::Fill)
                 .style(scrubber_slider_style(p)),
         );
+
+    let next_sleep = match state.sleep_timer_remaining_secs {
+        None => Some(15),
+        Some(s) if s > 30 * 60 => None,
+        Some(s) if s > 15 * 60 => Some(60),
+        Some(_) => Some(30),
+    };
+    let sleep_btn = button(icons::icon(
+        icons::MOON,
+        14.0,
+        if state.sleep_timer_remaining_secs.is_some() {
+            p.accent
+        } else {
+            p.text_muted
+        },
+    ))
+    .on_press(Message::SetSleepTimerMinutes(next_sleep))
+    .padding([7, 6])
+    .style(ghost_button(p, state.sleep_timer_remaining_secs.is_some()));
 
     let fullscreen_btn = button(icons::icon(
         if state.fullscreen_open {
@@ -2797,12 +3838,12 @@ fn player_bar(state: &AppState, p: Palette) -> Element<'_, Message> {
         },
     ))
     .on_press(Message::ToggleFullscreen)
-    .padding([7, 7])
+    .padding([7, 6])
     .style(ghost_button(p, state.fullscreen_open));
 
     let bar = Row::new()
-        .padding([0, 16])
-        .spacing(16)
+        .padding([0, 14])
+        .spacing(14)
         .align_y(Alignment::Center)
         .height(Length::Fixed(72.0))
         .width(Length::Fill)
@@ -2810,6 +3851,7 @@ fn player_bar(state: &AppState, p: Palette) -> Element<'_, Message> {
         .push(transport)
         .push(scrubber)
         .push(volume)
+        .push(sleep_btn)
         .push(fullscreen_btn);
 
     container(bar)

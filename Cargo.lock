@@ -1746,7 +1746,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 1.0.69",
- "windows 0.54.0",
+ "windows 0.58.0",
 ]
 
 [[package]]
@@ -2831,6 +2831,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mousiki"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "025feef2fc01604ee1fac4ae254b33480574b16210945d0096d665009ba9c666"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "libm",
+ "log",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3800,6 +3812,7 @@ name = "psyonic-audio"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "mousiki",
  "psyonic-core",
  "rtrb",
  "symphonia",

@@ -113,6 +113,10 @@ impl AppRuntime {
                 }
 
                 let servers = rt.store.list_servers().unwrap_or_default();
+                msgs.push(Message::ServersLoaded(servers.clone()));
+                let cover_bytes = rt.store.cover_cache_total_bytes().unwrap_or(0);
+                msgs.push(Message::CacheStatsLoaded { cover_bytes });
+
                 let Some(profile) = servers.into_iter().next() else {
                     msgs.push(Message::ConnectionUpdated(ConnectionStatus::Disconnected));
                     return msgs;
@@ -125,6 +129,10 @@ impl AppRuntime {
                 let cached_albums = rt.store.list_albums(&profile.id, None).unwrap_or_default();
                 let cached_tracks = rt.store.list_tracks(&profile.id, 500).unwrap_or_default();
                 let cached_playlists = rt.store.list_playlists(&profile.id).unwrap_or_default();
+                let offline_ids = rt
+                    .store
+                    .list_offline_track_ids(&profile.id)
+                    .unwrap_or_default();
                 let needs_initial_sync = cached_artists.is_empty() && cached_albums.is_empty();
                 msgs.extend([
                     Message::ProfileLoaded(profile.clone()),
@@ -132,6 +140,7 @@ impl AppRuntime {
                     Message::AllAlbumsLoaded(cached_albums),
                     Message::AllTracksLoaded(cached_tracks),
                     Message::PlaylistsLoaded(cached_playlists),
+                    Message::OfflineTracksLoaded(offline_ids),
                 ]);
 
                 let load_creds = Arc::clone(&rt.credentials);
@@ -223,6 +232,9 @@ impl AppRuntime {
                 title,
             } => self.load_lyrics(track_id, artist, title),
             UiEffect::CreatePlaylist { name } => self.create_playlist(name),
+            UiEffect::CreatePlaylistWithTracks { name, track_ids } => {
+                self.create_playlist_with_tracks(name, track_ids)
+            }
             UiEffect::RenamePlaylist { playlist_id, name } => {
                 self.update_playlist_meta(playlist_id, Some(name), None)
             }
@@ -238,14 +250,40 @@ impl AppRuntime {
             UiEffect::RemoveTrackFromPlaylist { playlist_id, index } => {
                 self.remove_track_from_playlist(playlist_id, index)
             }
+            UiEffect::ReorderPlaylistTracks {
+                playlist_id,
+                track_ids,
+            } => self.reorder_playlist_tracks(playlist_id, track_ids),
             UiEffect::ToggleTrackStar { track_id, starred } => {
                 self.toggle_track_star(track_id, starred)
             }
             UiEffect::ToggleAlbumStar { album_id, starred } => {
                 self.toggle_album_star(album_id, starred)
             }
+            UiEffect::FetchLuckyMix(count) => self.fetch_lucky_mix(count),
+            UiEffect::DownloadTrackOffline(track) => self.download_track_offline(track),
+            UiEffect::ClearCoverCache => self.clear_cover_cache(),
+            UiEffect::SwitchServer(server_id) => self.switch_server(server_id),
+            UiEffect::DeleteServer(server_id) => self.delete_server(server_id),
             UiEffect::SavePref { key, value } => self.save_pref(key, value),
             UiEffect::LoadCustomLogo(path) => self.load_custom_logo(path),
+            UiEffect::ScrollLyricsTo(y) => Task::batch([
+                iced::widget::operation::snap_to(
+                    iced::widget::Id::new(psyonic_ui::QUEUE_LYRICS_SCROLL_ID),
+                    iced::widget::operation::RelativeOffset {
+                        x: Some(0.0),
+                        y: Some(y),
+                    },
+                ),
+                iced::widget::operation::snap_to(
+                    iced::widget::Id::new(psyonic_ui::FULLSCREEN_LYRICS_SCROLL_ID),
+                    iced::widget::operation::RelativeOffset {
+                        x: Some(0.0),
+                        y: Some(y),
+                    },
+                ),
+            ]),
+            UiEffect::CopyToClipboard(text) => iced::clipboard::write(text),
             UiEffect::DispatchPlayerCommand(cmd) => self.dispatch_player_command(cmd),
             UiEffect::ScrobbleCompleted(track_id) => self.scrobble_completed(track_id),
             UiEffect::LoadCoverArt(cover_id) => self.load_cover_art(cover_id),
@@ -1100,6 +1138,228 @@ impl AppRuntime {
             },
             |()| Message::Tick,
         )
+    }
+
+    fn create_playlist_with_tracks(&self, name: String, track_ids: Vec<TrackId>) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) else {
+                    return vec![Message::BannerError(Some(String::from(
+                        "Connect to a server before saving playlists.",
+                    )))];
+                };
+                match client.create_playlist(&name, &track_ids).await {
+                    Ok((pl, tracks)) => {
+                        if let Some(ref sid) = rt.active_server_id() {
+                            let ids: Vec<TrackId> = tracks.iter().map(|t| t.id.clone()).collect();
+                            let _ = rt.store.upsert_playlist(sid, &pl, &ids);
+                        }
+                        vec![Message::PlaylistCreated(pl)]
+                    }
+                    Err(err) => vec![Message::BannerError(Some(err.to_string()))],
+                }
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn reorder_playlist_tracks(
+        &self,
+        playlist_id: PlaylistId,
+        track_ids: Vec<TrackId>,
+    ) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                if let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) {
+                    let remove_indexes: Vec<usize> = (0..track_ids.len()).collect();
+                    let _ = client
+                        .update_playlist(
+                            &playlist_id,
+                            None,
+                            None,
+                            None,
+                            &track_ids,
+                            &remove_indexes,
+                        )
+                        .await;
+                    if let Ok((pl, tracks)) = client.get_playlist(&playlist_id).await
+                        && let Some(ref sid) = rt.active_server_id()
+                    {
+                        let ids: Vec<TrackId> = tracks.iter().map(|t| t.id.clone()).collect();
+                        let _ = rt.store.upsert_playlist(sid, &pl, &ids);
+                        return vec![Message::PlaylistTracksLoaded(tracks)];
+                    }
+                }
+                Vec::new()
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn fetch_lucky_mix(&self, count: u32) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) else {
+                    return vec![Message::BannerError(Some(String::from(
+                        "Connect to a server before starting a Lucky Mix.",
+                    )))];
+                };
+                match client.get_random_songs(count).await {
+                    Ok(songs) if !songs.is_empty() => {
+                        let first_id = songs[0].id.clone();
+                        vec![
+                            Message::AlbumTracksLoaded(songs),
+                            Message::PlayTrack(first_id),
+                        ]
+                    }
+                    Ok(_) => vec![Message::BannerError(Some(String::from(
+                        "Server returned no random songs.",
+                    )))],
+                    Err(err) => vec![Message::BannerError(Some(err.to_string()))],
+                }
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn download_track_offline(&self, track: Track) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let Some(sid) = rt.active_server_id() else {
+                    return vec![Message::BannerError(Some(String::from(
+                        "No active server selected.",
+                    )))];
+                };
+                let Some(client) = rt.subsonic.read().ok().and_then(|g| g.clone()) else {
+                    return vec![Message::BannerError(Some(String::from(
+                        "Connect to a server before downloading tracks.",
+                    )))];
+                };
+                let bytes = match client.fetch_stream_bytes(&track.id).await {
+                    Ok(b) => b,
+                    Err(err) => return vec![Message::BannerError(Some(err.to_string()))],
+                };
+                let now = now_unix_secs();
+                if let Err(err) = rt.offline_cache.put(
+                    &rt.store,
+                    &sid,
+                    &track.id,
+                    track.suffix.as_deref(),
+                    track.content_type.as_deref(),
+                    &bytes,
+                    now,
+                ) {
+                    return vec![Message::BannerError(Some(err.to_string()))];
+                }
+                let ids = rt.store.list_offline_track_ids(&sid).unwrap_or_default();
+                vec![Message::OfflineTracksLoaded(ids)]
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn clear_cover_cache(&self) -> Task<Message> {
+        let store = Arc::clone(&self.store);
+        Task::perform(
+            async move {
+                if let Ok(paths) = store.clear_cover_cache_entries() {
+                    for path in paths {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
+                Message::CacheStatsLoaded { cover_bytes: 0 }
+            },
+            |msg| msg,
+        )
+    }
+
+    fn switch_server(&self, server_id: ServerId) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                let Ok(Some(profile)) = rt.store.get_server(&server_id) else {
+                    return vec![Message::BannerError(Some(String::from(
+                        "Server profile not found.",
+                    )))];
+                };
+                if let Ok(mut guard) = rt.active_server.write() {
+                    *guard = Some(profile.clone());
+                }
+                let mut msgs = vec![
+                    Message::ProfileLoaded(profile.clone()),
+                    Message::ArtistsLoaded(rt.store.list_artists(&profile.id).unwrap_or_default()),
+                    Message::AllAlbumsLoaded(
+                        rt.store.list_albums(&profile.id, None).unwrap_or_default(),
+                    ),
+                    Message::AllTracksLoaded(
+                        rt.store.list_tracks(&profile.id, 500).unwrap_or_default(),
+                    ),
+                    Message::PlaylistsLoaded(
+                        rt.store.list_playlists(&profile.id).unwrap_or_default(),
+                    ),
+                    Message::OfflineTracksLoaded(
+                        rt.store
+                            .list_offline_track_ids(&profile.id)
+                            .unwrap_or_default(),
+                    ),
+                ];
+
+                let load_creds = Arc::clone(&rt.credentials);
+                let sid = profile.id.clone();
+                let user = profile.username.clone();
+                let load_res = run_off_runtime(move || load_creds.load_password(&sid, &user)).await;
+                if let Ok(Some(secret)) = load_res
+                    && let Ok(client) = Credentials::new(&profile.username, secret.expose_secret())
+                        .and_then(|c| SubsonicHttpClient::new(profile.clone(), c))
+                {
+                    match client.ping().await {
+                        Ok(_) => {
+                            if let Ok(mut guard) = rt.subsonic.write() {
+                                *guard = Some(client);
+                            }
+                            msgs.push(Message::ConnectionUpdated(ConnectionStatus::Connected));
+                        }
+                        Err(err) => {
+                            msgs.push(Message::ConnectionUpdated(ConnectionStatus::Unreachable(
+                                err.to_string(),
+                            )));
+                        }
+                    }
+                } else {
+                    msgs.push(Message::ConnectionUpdated(ConnectionStatus::AuthFailed));
+                }
+                msgs
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
+    }
+
+    fn delete_server(&self, server_id: ServerId) -> Task<Message> {
+        let rt = self.clone();
+        Task::perform(
+            async move {
+                if let Ok(Some(profile)) = rt.store.get_server(&server_id) {
+                    let creds = Arc::clone(&rt.credentials);
+                    let sid = profile.id.clone();
+                    let user = profile.username.clone();
+                    let _ = run_off_runtime(move || creds.delete_password(&sid, &user)).await;
+                }
+                let _ = rt.store.delete_server(&server_id);
+                let servers = rt.store.list_servers().unwrap_or_default();
+                vec![Message::ServersLoaded(servers)]
+            },
+            |msgs| msgs,
+        )
+        .then(|msgs| Task::batch(msgs.into_iter().map(Task::done)))
     }
 
     fn load_custom_logo(&self, path: String) -> Task<Message> {

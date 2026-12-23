@@ -679,6 +679,34 @@ impl SubsonicHttpClient {
         Ok(())
     }
 
+    /// Downloads raw audio bytes for a track (`stream.view`) for offline caching.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsonicError`] on transport or non-success `HTTP` status.
+    pub async fn fetch_stream_bytes(&self, track_id: &TrackId) -> Result<Vec<u8>, SubsonicError> {
+        let url = self.stream_url(track_id)?;
+        let resp = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|err| SubsonicError::from_reqwest(&err))?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(SubsonicError::Http {
+                status: Some(status.as_u16()),
+                message: format!("stream returned HTTP {}", status.as_u16()),
+            });
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|err| SubsonicError::from_reqwest(&err))?;
+        Ok(bytes.to_vec())
+    }
+
     /// Fetches an exact byte range from `stream.view` using an `HTTP` `Range` request.
     ///
     /// Supports both `206 Partial Content` (with `Content-Range` validation) and servers that

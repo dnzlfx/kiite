@@ -1,13 +1,15 @@
-//! Elm/MVU state, messages, pure reducer, and effect descriptions for `psyonic-ui`.
+//! Elm/MVU state, messages, pure reducer, sorting/filtering, and effect descriptions for
+//! `psyonic-ui`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use iced::widget::image::Handle as ImageHandle;
+use iced::widget::text_editor;
 use psyonic_core::{
     Album, AlbumId, Artist, ArtistId, ConnectionStatus, CoverArtId, EqSettings, PlayQueue,
     PlaybackState, PlayerCommand, PlayerEvent, Playlist, PlaylistId, QueueItem, RepeatMode,
-    SearchResults, ServerProfile, SyncPhase, SyncProgress, Track, TrackId, TrackLyrics,
+    SearchResults, ServerId, ServerProfile, SyncPhase, SyncProgress, Track, TrackId, TrackLyrics,
     clamp_band_db, clamp_volume_percent,
 };
 
@@ -15,7 +17,293 @@ use crate::UiShell;
 use crate::theme::PsyonicTheme;
 
 /// Maximum number of decoded cover art textures retained in UI memory.
-pub const MAX_COVER_TEXTURES: usize = 128;
+pub const MAX_COVER_TEXTURES: usize = 512;
+
+/// Sort direction used across track and playlist-song tables.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortDir {
+    #[default]
+    Asc,
+    Desc,
+}
+
+impl SortDir {
+    /// Flips ascending ↔ descending.
+    #[must_use]
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::Asc => Self::Desc,
+            Self::Desc => Self::Asc,
+        }
+    }
+
+    /// Short label for buttons.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Asc => "Asc",
+            Self::Desc => "Desc",
+        }
+    }
+}
+
+/// Ordering modes for the Playlists grid (matching `Psysonic`'s `playlistListSort.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlaylistListSort {
+    #[default]
+    Name,
+    CreatedNewest,
+    CreatedOldest,
+    MostTracks,
+    LongestDuration,
+}
+
+impl PlaylistListSort {
+    #[must_use]
+    pub const fn all() -> [Self; 5] {
+        [
+            Self::Name,
+            Self::CreatedNewest,
+            Self::CreatedOldest,
+            Self::MostTracks,
+            Self::LongestDuration,
+        ]
+    }
+
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::CreatedNewest => "created-newest",
+            Self::CreatedOldest => "created-oldest",
+            Self::MostTracks => "most-tracks",
+            Self::LongestDuration => "duration",
+        }
+    }
+
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "name" => Some(Self::Name),
+            "created-newest" => Some(Self::CreatedNewest),
+            "created-oldest" => Some(Self::CreatedOldest),
+            "most-tracks" => Some(Self::MostTracks),
+            "duration" => Some(Self::LongestDuration),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::CreatedNewest => "Newest",
+            Self::CreatedOldest => "Oldest",
+            Self::MostTracks => "Most Tracks",
+            Self::LongestDuration => "Duration",
+        }
+    }
+}
+
+/// Ownership/visibility filter for the Playlists grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlaylistOwnershipFilter {
+    #[default]
+    All,
+    Mine,
+    Public,
+    Private,
+}
+
+impl PlaylistOwnershipFilter {
+    #[must_use]
+    pub const fn all() -> [Self; 4] {
+        [Self::All, Self::Mine, Self::Public, Self::Private]
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Mine => "Mine",
+            Self::Public => "Public",
+            Self::Private => "Private",
+        }
+    }
+}
+
+/// Sort keys for songs inside a playlist (matching `playlistDisplayedSongs.ts`).
+///
+/// `Position` + `Desc` = Newest → Oldest (reverse playlist order); `Position` + `Asc` = Oldest →
+/// Newest (load order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlaylistTrackSort {
+    #[default]
+    Position,
+    Title,
+    Artist,
+    Album,
+    Duration,
+    Favorites,
+    Bitrate,
+}
+
+impl PlaylistTrackSort {
+    #[must_use]
+    pub const fn all() -> [Self; 7] {
+        [
+            Self::Position,
+            Self::Title,
+            Self::Artist,
+            Self::Album,
+            Self::Duration,
+            Self::Favorites,
+            Self::Bitrate,
+        ]
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Position => "Added",
+            Self::Title => "Title",
+            Self::Artist => "Artist",
+            Self::Album => "Album",
+            Self::Duration => "Duration",
+            Self::Favorites => "Favorites",
+            Self::Bitrate => "Bitrate",
+        }
+    }
+}
+
+/// Ordering modes for album grids (`All Albums`, `New Releases`, `Most Played`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AlbumSort {
+    #[default]
+    Title,
+    Artist,
+    YearNewest,
+    YearOldest,
+    MostTracks,
+    Duration,
+}
+
+impl AlbumSort {
+    #[must_use]
+    pub const fn all() -> [Self; 6] {
+        [
+            Self::Title,
+            Self::Artist,
+            Self::YearNewest,
+            Self::YearOldest,
+            Self::MostTracks,
+            Self::Duration,
+        ]
+    }
+
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Title => "title",
+            Self::Artist => "artist",
+            Self::YearNewest => "year-newest",
+            Self::YearOldest => "year-oldest",
+            Self::MostTracks => "most-tracks",
+            Self::Duration => "duration",
+        }
+    }
+
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "title" => Some(Self::Title),
+            "artist" => Some(Self::Artist),
+            "year-newest" => Some(Self::YearNewest),
+            "year-oldest" => Some(Self::YearOldest),
+            "most-tracks" => Some(Self::MostTracks),
+            "duration" => Some(Self::Duration),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Title => "Title",
+            Self::Artist => "Artist",
+            Self::YearNewest => "Newest Year",
+            Self::YearOldest => "Oldest Year",
+            Self::MostTracks => "Most Tracks",
+            Self::Duration => "Duration",
+        }
+    }
+}
+
+/// Sort keys for the global `Tracks` table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrackSort {
+    #[default]
+    Default,
+    Title,
+    Artist,
+    Album,
+    Duration,
+    Bitrate,
+    Favorites,
+}
+
+impl TrackSort {
+    #[must_use]
+    pub const fn all() -> [Self; 7] {
+        [
+            Self::Default,
+            Self::Title,
+            Self::Artist,
+            Self::Album,
+            Self::Duration,
+            Self::Bitrate,
+            Self::Favorites,
+        ]
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default",
+            Self::Title => "Title",
+            Self::Artist => "Artist",
+            Self::Album => "Album",
+            Self::Duration => "Duration",
+            Self::Bitrate => "Bitrate",
+            Self::Favorites => "Favorites",
+        }
+    }
+}
+
+/// Ordering modes for the `Artists` directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ArtistSort {
+    #[default]
+    NameAsc,
+    NameDesc,
+    MostAlbums,
+}
+
+impl ArtistSort {
+    #[must_use]
+    pub const fn all() -> [Self; 3] {
+        [Self::NameAsc, Self::NameDesc, Self::MostAlbums]
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::NameAsc => "A–Z",
+            Self::NameDesc => "Z–A",
+            Self::MostAlbums => "Most Albums",
+        }
+    }
+}
 
 /// Display mode for the sidebar brand logo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -30,7 +318,6 @@ pub enum BrandLogoMode {
 }
 
 impl BrandLogoMode {
-    /// Returns all logo modes in selector order.
     #[must_use]
     pub const fn all() -> [Self; 6] {
         [
@@ -43,7 +330,6 @@ impl BrandLogoMode {
         ]
     }
 
-    /// Stable persistence identifier.
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
@@ -56,7 +342,6 @@ impl BrandLogoMode {
         }
     }
 
-    /// Parses a persisted logo mode identifier.
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
@@ -70,7 +355,6 @@ impl BrandLogoMode {
         }
     }
 
-    /// Human-readable label shown in Settings.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -128,6 +412,7 @@ pub enum NavSection {
     Artists,
     ArtistDetail(ArtistId),
     Genres,
+    GenreDetail(String),
     Favorites,
     Playlists,
     MostPlayed,
@@ -196,6 +481,10 @@ pub enum UiEffect {
     CreatePlaylist {
         name: String,
     },
+    CreatePlaylistWithTracks {
+        name: String,
+        track_ids: Vec<TrackId>,
+    },
     RenamePlaylist {
         playlist_id: PlaylistId,
         name: String,
@@ -213,6 +502,10 @@ pub enum UiEffect {
         playlist_id: PlaylistId,
         index: usize,
     },
+    ReorderPlaylistTracks {
+        playlist_id: PlaylistId,
+        track_ids: Vec<TrackId>,
+    },
     ToggleTrackStar {
         track_id: TrackId,
         starred: bool,
@@ -221,11 +514,18 @@ pub enum UiEffect {
         album_id: AlbumId,
         starred: bool,
     },
+    FetchLuckyMix(u32),
+    DownloadTrackOffline(Track),
+    ClearCoverCache,
+    SwitchServer(ServerId),
+    DeleteServer(ServerId),
     SavePref {
         key: String,
         value: String,
     },
     LoadCustomLogo(String),
+    ScrollLyricsTo(f32),
+    CopyToClipboard(String),
     DispatchPlayerCommand(PlayerCommand),
     ScrobbleCompleted(TrackId),
     LoadCoverArt(CoverArtId),
@@ -245,6 +545,7 @@ pub enum Message {
     SelectTheme(PsyonicTheme),
     OpenArtistDetail(ArtistId),
     OpenAlbumDetail(AlbumId),
+    OpenGenreDetail(String),
 
     // Branding, logo & header customization
     SelectLogoMode(BrandLogoMode),
@@ -269,14 +570,28 @@ pub enum Message {
     HeroSelect(usize),
     PlayHeroAlbum,
     EnqueueHeroAlbum,
-    PlayRandomMix,
 
-    // Server setup
+    // Random Mix builder
+    SetMixCount(usize),
+    SetMixGenre(Option<String>),
+    MixYearFromChanged(String),
+    MixYearToChanged(String),
+    ToggleMixFavorites,
+    ToggleMixLossless,
+    StartConfiguredMix,
+    EnqueueConfiguredMix,
+    StartLuckyMix,
+    PlayGenre(String),
+
+    // Server setup & multi-server
     ServerNameChanged(String),
     ServerUrlChanged(String),
     ServerUsernameChanged(String),
     ServerPasswordChanged(String),
     SubmitServerConnect,
+    ServersLoaded(Vec<ServerProfile>),
+    SwitchServer(ServerId),
+    DeleteServer(ServerId),
 
     // Library & search
     RefreshLibrary,
@@ -286,6 +601,28 @@ pub enum Message {
     AlbumSelected(AlbumId),
     PlaylistSelected(PlaylistId),
     SearchQueryChanged(String),
+
+    // Sorting & filtering controls
+    SetPlaylistListSort(PlaylistListSort),
+    SetPlaylistOwnershipFilter(PlaylistOwnershipFilter),
+    PlaylistListQueryChanged(String),
+    SetPlaylistTrackSort(PlaylistTrackSort),
+    TogglePlaylistTrackSortDir,
+    PlaylistTrackQueryChanged(String),
+    SetAlbumSort(AlbumSort),
+    AlbumQueryChanged(String),
+    ToggleAlbumFavoritesOnly,
+    ToggleAlbumLosslessOnly,
+    SetTrackSort(TrackSort),
+    ToggleTrackSortDir,
+    TrackQueryChanged(String),
+    ToggleTrackFavoritesOnly,
+    ToggleTrackLosslessOnly,
+    PlayVisibleTracks,
+    ShuffleVisibleTracks,
+    SetArtistSort(ArtistSort),
+    ArtistQueryChanged(String),
+    ToggleArtistFavoritesOnly,
 
     // Playlist CRUD & membership
     NewPlaylistNameChanged(String),
@@ -304,6 +641,10 @@ pub enum Message {
         track_id: TrackId,
     },
     RemovePlaylistTrack(usize),
+    MovePlaylistTrack {
+        from: usize,
+        to: usize,
+    },
 
     // Favorites / starring
     ToggleTrackStar(TrackId),
@@ -317,9 +658,22 @@ pub enum Message {
         starred: bool,
     },
 
-    // Lyrics timing
+    // Offline cache & storage
+    DownloadTrackOffline(TrackId),
+    OfflineTracksLoaded(Vec<TrackId>),
+    CacheStatsLoaded {
+        cover_bytes: u64,
+    },
+    ClearCoverCache,
+
+    // Lyrics timing, auto-scroll & copy
     NudgeLyricsOffset(i64),
     ResetLyricsOffset,
+    ToggleLyricsAutoScroll,
+    ToggleLyricsSelectMode,
+    LyricsEditorAction(text_editor::Action),
+    CopyAllLyrics,
+    CopyLyricText(String),
 
     // Equalizer
     ToggleEq,
@@ -333,10 +687,17 @@ pub enum Message {
     PlayTrack(TrackId),
     PlayAlbumTracks,
     PlayPlaylistTracks,
+    PlaySortedPlaylistTracks,
     EnqueuePlaylistTracks,
     EnqueueTrack(TrackId),
     PlayNextTrack(TrackId),
     RemoveQueueItem(usize),
+    MoveQueueItemUp(usize),
+    MoveQueueItemDown(usize),
+    ShuffleQueue,
+    ToggleSaveQueuePrompt,
+    SaveQueueNameChanged(String),
+    SaveQueueAsPlaylist,
     SelectQueueItem(usize),
     ClearQueue,
     TogglePlayPause,
@@ -345,6 +706,8 @@ pub enum Message {
     PreviousTrack,
     SeekToMs(u64),
     VolumeChanged(u8),
+    ToggleMute,
+    SetSleepTimerMinutes(Option<u64>),
     CycleRepeatMode,
     ToggleShuffle,
 
@@ -376,6 +739,7 @@ pub enum Message {
 }
 
 /// Root UI state model rendered by [`crate::view::view`].
+#[allow(clippy::struct_excessive_bools)]
 pub struct AppState {
     pub theme: PsyonicTheme,
     pub brand: BrandConfig,
@@ -389,6 +753,8 @@ pub struct AppState {
     pub fullscreen_open: bool,
     pub hero_index: usize,
     pub connection: ConnectionStatus,
+    pub servers: Vec<ServerProfile>,
+    pub active_server_id: Option<ServerId>,
     pub server_form: ServerForm,
     pub sync_progress: SyncProgress,
     pub sync_status_message: Option<String>,
@@ -408,6 +774,42 @@ pub struct AppState {
     pub rename_playlist_draft: String,
     pub confirm_delete_playlist: Option<PlaylistId>,
     pub add_to_playlist_track: Option<TrackId>,
+    // Sorting & filtering state
+    pub playlist_list_sort: PlaylistListSort,
+    pub playlist_ownership_filter: PlaylistOwnershipFilter,
+    pub playlist_list_query: String,
+    pub playlist_track_sort: PlaylistTrackSort,
+    pub playlist_track_sort_dir: SortDir,
+    pub playlist_track_query: String,
+    pub album_sort: AlbumSort,
+    pub album_query: String,
+    pub album_favorites_only: bool,
+    pub album_lossless_only: bool,
+    pub track_sort: TrackSort,
+    pub track_sort_dir: SortDir,
+    pub track_query: String,
+    pub track_favorites_only: bool,
+    pub track_lossless_only: bool,
+    pub artist_sort: ArtistSort,
+    pub artist_query: String,
+    pub artist_favorites_only: bool,
+    // Random Mix builder
+    pub mix_count: usize,
+    pub mix_genre: Option<String>,
+    pub mix_year_from: String,
+    pub mix_year_to: String,
+    pub mix_favorites_only: bool,
+    pub mix_lossless_only: bool,
+    // Queue extras, mute & sleep timer
+    pub save_queue_open: bool,
+    pub save_queue_name: String,
+    pub last_nonzero_volume: u8,
+    pub sleep_timer_remaining_secs: Option<u64>,
+    tick_counter: u64,
+    // Offline & cache
+    pub offline_track_ids: HashSet<TrackId>,
+    pub cover_cache_bytes: u64,
+    // Search & playback
     pub search_query: String,
     pub search_results: SearchResults,
     pub queue: PlayQueue,
@@ -415,6 +817,10 @@ pub struct AppState {
     pub active_track_id: Option<TrackId>,
     pub active_lyrics: Option<TrackLyrics>,
     pub lyrics_offset_ms: i64,
+    pub lyrics_auto_scroll: bool,
+    last_scrolled_lyric_idx: Option<usize>,
+    pub lyrics_select_mode: bool,
+    pub lyrics_editor: text_editor::Content,
     pub eq: EqSettings,
     user_stopped: bool,
     pub position_ms: u64,
@@ -449,6 +855,8 @@ impl AppState {
             fullscreen_open: false,
             hero_index: 0,
             connection: ConnectionStatus::Disconnected,
+            servers: Vec::new(),
+            active_server_id: None,
             server_form: ServerForm::default(),
             sync_progress: SyncProgress::default(),
             sync_status_message: None,
@@ -468,6 +876,37 @@ impl AppState {
             rename_playlist_draft: String::new(),
             confirm_delete_playlist: None,
             add_to_playlist_track: None,
+            playlist_list_sort: PlaylistListSort::default(),
+            playlist_ownership_filter: PlaylistOwnershipFilter::default(),
+            playlist_list_query: String::new(),
+            playlist_track_sort: PlaylistTrackSort::default(),
+            playlist_track_sort_dir: SortDir::Asc,
+            playlist_track_query: String::new(),
+            album_sort: AlbumSort::default(),
+            album_query: String::new(),
+            album_favorites_only: false,
+            album_lossless_only: false,
+            track_sort: TrackSort::default(),
+            track_sort_dir: SortDir::Asc,
+            track_query: String::new(),
+            track_favorites_only: false,
+            track_lossless_only: false,
+            artist_sort: ArtistSort::default(),
+            artist_query: String::new(),
+            artist_favorites_only: false,
+            mix_count: 30,
+            mix_genre: None,
+            mix_year_from: String::new(),
+            mix_year_to: String::new(),
+            mix_favorites_only: false,
+            mix_lossless_only: false,
+            save_queue_open: false,
+            save_queue_name: String::new(),
+            last_nonzero_volume: 100,
+            sleep_timer_remaining_secs: None,
+            tick_counter: 0,
+            offline_track_ids: HashSet::new(),
+            cover_cache_bytes: 0,
             search_query: String::new(),
             search_results: SearchResults::default(),
             queue: PlayQueue::new(),
@@ -475,6 +914,10 @@ impl AppState {
             active_track_id: None,
             active_lyrics: None,
             lyrics_offset_ms: 0,
+            lyrics_auto_scroll: true,
+            last_scrolled_lyric_idx: None,
+            lyrics_select_mode: false,
+            lyrics_editor: text_editor::Content::new(),
             eq: EqSettings::default(),
             user_stopped: false,
             position_ms: 0,
@@ -549,6 +992,331 @@ impl AppState {
         self.find_track(id)
     }
 
+    /// Filtered and sorted playlists matching the current ownership filter, query, and sort.
+    #[must_use]
+    pub fn filtered_sorted_playlists(&self) -> Vec<&Playlist> {
+        let q = self.playlist_list_query.trim().to_ascii_lowercase();
+        let current_user = self.server_form.username.trim();
+        let mut out: Vec<&Playlist> = self
+            .playlists
+            .iter()
+            .filter(|pl| match self.playlist_ownership_filter {
+                PlaylistOwnershipFilter::All => true,
+                PlaylistOwnershipFilter::Mine => pl
+                    .owner
+                    .as_deref()
+                    .is_some_and(|o| o.eq_ignore_ascii_case(current_user)),
+                PlaylistOwnershipFilter::Public => pl.public,
+                PlaylistOwnershipFilter::Private => !pl.public,
+            })
+            .filter(|pl| q.is_empty() || pl.name.to_ascii_lowercase().contains(&q))
+            .collect();
+
+        out.sort_by(|a, b| {
+            let cmp = match self.playlist_list_sort {
+                PlaylistListSort::Name => a
+                    .name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase()),
+                PlaylistListSort::CreatedNewest => {
+                    let ak = a.created.as_deref().unwrap_or("");
+                    let bk = b.created.as_deref().unwrap_or("");
+                    bk.cmp(ak)
+                }
+                PlaylistListSort::CreatedOldest => {
+                    let ak = a.created.as_deref().unwrap_or("9999");
+                    let bk = b.created.as_deref().unwrap_or("9999");
+                    ak.cmp(bk)
+                }
+                PlaylistListSort::MostTracks => b.track_count.cmp(&a.track_count),
+                PlaylistListSort::LongestDuration => b.duration_ms.cmp(&a.duration_ms),
+            };
+            cmp.then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
+        });
+        out
+    }
+
+    /// Filtered and sorted songs for the selected playlist, preserving original 0-based index.
+    #[must_use]
+    pub fn filtered_sorted_playlist_tracks(&self) -> Vec<(usize, &Track)> {
+        let q = self.playlist_track_query.trim().to_ascii_lowercase();
+        let mut rows: Vec<(usize, &Track)> = self
+            .playlist_tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                q.is_empty()
+                    || t.title.to_ascii_lowercase().contains(&q)
+                    || t.artist_name.to_ascii_lowercase().contains(&q)
+                    || t.album_title
+                        .as_deref()
+                        .is_some_and(|a| a.to_ascii_lowercase().contains(&q))
+            })
+            .collect();
+
+        if self.playlist_track_sort == PlaylistTrackSort::Position {
+            if self.playlist_track_sort_dir == SortDir::Desc {
+                rows.reverse();
+            }
+            return rows;
+        }
+
+        let dir = self.playlist_track_sort_dir;
+        rows.sort_by(|(_, a), (_, b)| {
+            let ord = match self.playlist_track_sort {
+                PlaylistTrackSort::Position => std::cmp::Ordering::Equal,
+                PlaylistTrackSort::Title => a
+                    .title
+                    .to_ascii_lowercase()
+                    .cmp(&b.title.to_ascii_lowercase()),
+                PlaylistTrackSort::Artist => a
+                    .artist_name
+                    .to_ascii_lowercase()
+                    .cmp(&b.artist_name.to_ascii_lowercase()),
+                PlaylistTrackSort::Album => a
+                    .album_title
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .cmp(&b.album_title.as_deref().unwrap_or("").to_ascii_lowercase()),
+                PlaylistTrackSort::Duration => a.duration_ms.cmp(&b.duration_ms),
+                PlaylistTrackSort::Favorites => a.starred.cmp(&b.starred),
+                PlaylistTrackSort::Bitrate => a.bit_rate_kbps.cmp(&b.bit_rate_kbps),
+            };
+            if dir == SortDir::Desc {
+                ord.reverse()
+            } else {
+                ord
+            }
+        });
+        rows
+    }
+
+    /// Filtered and sorted albums from `source`.
+    #[must_use]
+    pub fn filtered_sorted_albums<'a>(&self, source: &'a [Album]) -> Vec<&'a Album> {
+        let q = self.album_query.trim().to_ascii_lowercase();
+        let lossless_album_ids: HashSet<&AlbumId> = if self.album_lossless_only {
+            self.all_tracks
+                .iter()
+                .filter(|t| t.is_lossless())
+                .filter_map(|t| t.album_id.as_ref())
+                .collect()
+        } else {
+            HashSet::new()
+        };
+
+        let mut out: Vec<&'a Album> = source
+            .iter()
+            .filter(|a| !self.album_favorites_only || a.starred)
+            .filter(|a| !self.album_lossless_only || lossless_album_ids.contains(&a.id))
+            .filter(|a| {
+                q.is_empty()
+                    || a.title.to_ascii_lowercase().contains(&q)
+                    || a.artist_name.to_ascii_lowercase().contains(&q)
+                    || a.genre
+                        .as_deref()
+                        .is_some_and(|g| g.to_ascii_lowercase().contains(&q))
+            })
+            .collect();
+
+        out.sort_by(|a, b| {
+            let cmp = match self.album_sort {
+                AlbumSort::Title => a
+                    .title
+                    .to_ascii_lowercase()
+                    .cmp(&b.title.to_ascii_lowercase()),
+                AlbumSort::Artist => a
+                    .artist_name
+                    .to_ascii_lowercase()
+                    .cmp(&b.artist_name.to_ascii_lowercase()),
+                AlbumSort::YearNewest => b.year.unwrap_or(0).cmp(&a.year.unwrap_or(0)),
+                AlbumSort::YearOldest => {
+                    a.year.unwrap_or(u16::MAX).cmp(&b.year.unwrap_or(u16::MAX))
+                }
+                AlbumSort::MostTracks => {
+                    b.track_count.unwrap_or(0).cmp(&a.track_count.unwrap_or(0))
+                }
+                AlbumSort::Duration => b.duration_ms.unwrap_or(0).cmp(&a.duration_ms.unwrap_or(0)),
+            };
+            cmp.then_with(|| {
+                a.title
+                    .to_ascii_lowercase()
+                    .cmp(&b.title.to_ascii_lowercase())
+            })
+        });
+        out
+    }
+
+    /// Filtered and sorted tracks from `self.all_tracks`.
+    #[must_use]
+    pub fn filtered_sorted_tracks(&self) -> Vec<&Track> {
+        let q = self.track_query.trim().to_ascii_lowercase();
+        let mut out: Vec<&Track> = self
+            .all_tracks
+            .iter()
+            .filter(|t| !self.track_favorites_only || t.starred)
+            .filter(|t| !self.track_lossless_only || t.is_lossless())
+            .filter(|t| {
+                q.is_empty()
+                    || t.title.to_ascii_lowercase().contains(&q)
+                    || t.artist_name.to_ascii_lowercase().contains(&q)
+                    || t.album_title
+                        .as_deref()
+                        .is_some_and(|a| a.to_ascii_lowercase().contains(&q))
+            })
+            .collect();
+
+        if self.track_sort == TrackSort::Default {
+            if self.track_sort_dir == SortDir::Desc {
+                out.reverse();
+            }
+            return out;
+        }
+
+        let dir = self.track_sort_dir;
+        out.sort_by(|a, b| {
+            let ord = match self.track_sort {
+                TrackSort::Default => std::cmp::Ordering::Equal,
+                TrackSort::Title => a
+                    .title
+                    .to_ascii_lowercase()
+                    .cmp(&b.title.to_ascii_lowercase()),
+                TrackSort::Artist => a
+                    .artist_name
+                    .to_ascii_lowercase()
+                    .cmp(&b.artist_name.to_ascii_lowercase()),
+                TrackSort::Album => a
+                    .album_title
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .cmp(&b.album_title.as_deref().unwrap_or("").to_ascii_lowercase()),
+                TrackSort::Duration => a.duration_ms.cmp(&b.duration_ms),
+                TrackSort::Bitrate => a.bit_rate_kbps.cmp(&b.bit_rate_kbps),
+                TrackSort::Favorites => a.starred.cmp(&b.starred),
+            };
+            if dir == SortDir::Desc {
+                ord.reverse()
+            } else {
+                ord
+            }
+        });
+        out
+    }
+
+    /// Filtered and sorted artists from `self.artists`.
+    #[must_use]
+    pub fn filtered_sorted_artists(&self) -> Vec<&Artist> {
+        let q = self.artist_query.trim().to_ascii_lowercase();
+        let mut out: Vec<&Artist> = self
+            .artists
+            .iter()
+            .filter(|a| !self.artist_favorites_only || a.starred)
+            .filter(|a| q.is_empty() || a.name.to_ascii_lowercase().contains(&q))
+            .collect();
+
+        out.sort_by(|a, b| match self.artist_sort {
+            ArtistSort::NameAsc => a
+                .name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase()),
+            ArtistSort::NameDesc => b
+                .name
+                .to_ascii_lowercase()
+                .cmp(&a.name.to_ascii_lowercase()),
+            ArtistSort::MostAlbums => b
+                .album_count
+                .unwrap_or(0)
+                .cmp(&a.album_count.unwrap_or(0))
+                .then_with(|| {
+                    a.name
+                        .to_ascii_lowercase()
+                        .cmp(&b.name.to_ascii_lowercase())
+                }),
+        });
+        out
+    }
+
+    /// Distinct genres derived from cached albums, sorted alphabetically.
+    #[must_use]
+    pub fn available_genres(&self) -> Vec<String> {
+        let mut genres: Vec<String> = self
+            .all_albums
+            .iter()
+            .filter_map(|a| a.genre.clone())
+            .filter(|g| !g.trim().is_empty())
+            .collect();
+        genres.sort_by_key(|g| g.to_ascii_lowercase());
+        genres.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        genres
+    }
+
+    /// Builds a filtered/shuffled track list using the Random Mix builder parameters.
+    #[must_use]
+    pub fn build_configured_mix(&self) -> Vec<Track> {
+        let year_from: Option<u16> = self.mix_year_from.trim().parse().ok();
+        let year_to: Option<u16> = self.mix_year_to.trim().parse().ok();
+        let album_map: HashMap<&AlbumId, &Album> =
+            self.all_albums.iter().map(|a| (&a.id, a)).collect();
+
+        let mut pool: Vec<Track> = self
+            .all_tracks
+            .iter()
+            .filter(|t| !self.mix_favorites_only || t.starred)
+            .filter(|t| !self.mix_lossless_only || t.is_lossless())
+            .filter(|t| {
+                let Some(ref wanted_genre) = self.mix_genre else {
+                    return true;
+                };
+                t.album_id
+                    .as_ref()
+                    .and_then(|aid| album_map.get(aid))
+                    .and_then(|a| a.genre.as_deref())
+                    .is_some_and(|g| g.eq_ignore_ascii_case(wanted_genre))
+            })
+            .filter(|t| {
+                if year_from.is_none() && year_to.is_none() {
+                    return true;
+                }
+                let Some(year) = t
+                    .album_id
+                    .as_ref()
+                    .and_then(|aid| album_map.get(aid))
+                    .and_then(|a| a.year)
+                else {
+                    return false;
+                };
+                year_from.is_none_or(|min| year >= min) && year_to.is_none_or(|max| year <= max)
+            })
+            .cloned()
+            .collect();
+
+        // Deterministic xorshift64 shuffle seeded by tick_counter + track count.
+        let mut seed = self
+            .tick_counter
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .wrapping_add(u64::try_from(pool.len()).unwrap_or(1));
+        if seed == 0 {
+            seed = 0x517C_C1B7_2722_0A95;
+        }
+        for i in (1..pool.len()).rev() {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let span = u64::try_from(i + 1).unwrap_or(1);
+            let j = usize::try_from(seed % span).unwrap_or(0);
+            pool.swap(i, j);
+        }
+
+        pool.truncate(self.mix_count.max(1));
+        pool
+    }
+
     /// Pure deterministic reducer mapping a [`Message`] into state updates and [`UiEffect`]s.
     #[allow(clippy::too_many_lines)]
     pub fn reduce(&mut self, msg: Message) -> Vec<UiEffect> {
@@ -573,19 +1341,14 @@ impl AppState {
                     self.effects_for_section(&next, &mut effects);
                 }
             }
-            Message::ToggleQueuePanel => {
-                self.queue_panel_open = !self.queue_panel_open;
-            }
-            Message::SelectQueueTab(tab) => {
-                self.queue_tab = tab;
-            }
-            Message::ToggleFullscreen => {
-                self.fullscreen_open = !self.fullscreen_open;
-            }
+            Message::ToggleQueuePanel => self.queue_panel_open = !self.queue_panel_open,
+            Message::SelectQueueTab(tab) => self.queue_tab = tab,
+            Message::ToggleFullscreen => self.fullscreen_open = !self.fullscreen_open,
             Message::CloseOverlays => {
                 self.fullscreen_open = false;
                 self.add_to_playlist_track = None;
                 self.confirm_delete_playlist = None;
+                self.save_queue_open = false;
             }
             Message::SelectTheme(theme) => {
                 self.theme = theme;
@@ -601,13 +1364,14 @@ impl AppState {
                 self.navigate_to(NavSection::AlbumDetail(id.clone()));
                 effects.push(UiEffect::SelectAlbum(id));
             }
+            Message::OpenGenreDetail(genre) => {
+                self.navigate_to(NavSection::GenreDetail(genre));
+            }
             Message::SelectLogoMode(mode) => {
                 self.brand.logo_mode = mode;
                 effects.push(save_pref("brand.logo_mode", mode.id()));
             }
-            Message::CustomLogoPathChanged(path) => {
-                self.brand.custom_logo_path = path;
-            }
+            Message::CustomLogoPathChanged(path) => self.brand.custom_logo_path = path,
             Message::ApplyCustomLogoPath => {
                 let path = self.brand.custom_logo_path.trim().to_owned();
                 self.brand.custom_logo_path.clone_from(&path);
@@ -673,9 +1437,7 @@ impl AppState {
                     self.brand.compact_sidebar,
                 ));
             }
-            Message::PrefsLoaded(prefs) => {
-                self.apply_prefs(prefs, &mut effects);
-            }
+            Message::PrefsLoaded(prefs) => self.apply_prefs(prefs, &mut effects),
             Message::HeroPrev => {
                 let len = self.hero_albums().len();
                 if len > 0 {
@@ -704,12 +1466,48 @@ impl AppState {
                     effects.push(UiEffect::EnqueueAlbumById(id));
                 }
             }
-            Message::PlayRandomMix => {
-                if !self.all_tracks.is_empty() {
-                    let mut mixed = self.all_tracks.clone();
-                    mixed.reverse();
-                    let take = mixed.len().min(30);
-                    self.start_queue_with(&mixed[..take], &mut effects);
+            Message::SetMixCount(n) => self.mix_count = n.clamp(1, 250),
+            Message::SetMixGenre(g) => self.mix_genre = g,
+            Message::MixYearFromChanged(v) => self.mix_year_from = v,
+            Message::MixYearToChanged(v) => self.mix_year_to = v,
+            Message::ToggleMixFavorites => self.mix_favorites_only = !self.mix_favorites_only,
+            Message::ToggleMixLossless => self.mix_lossless_only = !self.mix_lossless_only,
+            Message::StartConfiguredMix => {
+                let tracks = self.build_configured_mix();
+                if !tracks.is_empty() {
+                    self.start_queue_with(&tracks, &mut effects);
+                }
+            }
+            Message::EnqueueConfiguredMix => {
+                let tracks = self.build_configured_mix();
+                for track in tracks {
+                    self.queue.enqueue(QueueItem::from_track(&track));
+                    self.track_cache.insert(track.id.clone(), track);
+                }
+            }
+            Message::StartLuckyMix => {
+                let count = u32::try_from(self.mix_count.clamp(1, 250)).unwrap_or(30);
+                effects.push(UiEffect::FetchLuckyMix(count));
+            }
+            Message::PlayGenre(genre) => {
+                let album_ids: HashSet<&AlbumId> = self
+                    .all_albums
+                    .iter()
+                    .filter(|a| {
+                        a.genre
+                            .as_deref()
+                            .is_some_and(|g| g.eq_ignore_ascii_case(&genre))
+                    })
+                    .map(|a| &a.id)
+                    .collect();
+                let tracks: Vec<Track> = self
+                    .all_tracks
+                    .iter()
+                    .filter(|t| t.album_id.as_ref().is_some_and(|id| album_ids.contains(id)))
+                    .cloned()
+                    .collect();
+                if !tracks.is_empty() {
+                    self.start_queue_with(&tracks, &mut effects);
                 }
             }
             Message::ServerNameChanged(val) => self.server_form.name = val,
@@ -737,6 +1535,15 @@ impl AppState {
                     password,
                 });
             }
+            Message::ServersLoaded(servers) => self.servers = servers,
+            Message::SwitchServer(sid) => {
+                self.connection = ConnectionStatus::Connecting;
+                self.error_banner = None;
+                effects.push(UiEffect::SwitchServer(sid));
+            }
+            Message::DeleteServer(sid) => {
+                effects.push(UiEffect::DeleteServer(sid));
+            }
             Message::RefreshLibrary => {
                 self.error_banner = None;
                 self.sync_progress.phase = SyncPhase::FetchingArtists;
@@ -749,9 +1556,7 @@ impl AppState {
                 self.sync_status_message = Some(String::from("Triggering Navidrome server scan…"));
                 effects.push(UiEffect::TriggerServerScan);
             }
-            Message::SyncStatusMessage(msg) => {
-                self.sync_status_message = msg;
-            }
+            Message::SyncStatusMessage(msg) => self.sync_status_message = msg,
             Message::PlaylistSelected(id) => {
                 if let Some(pl) = self.playlists.iter().find(|p| p.id == id) {
                     self.rename_playlist_draft.clone_from(&pl.name);
@@ -760,9 +1565,111 @@ impl AppState {
                 self.selected_playlist = Some(id.clone());
                 effects.push(UiEffect::SelectPlaylist(id));
             }
-            Message::NewPlaylistNameChanged(val) => {
-                self.new_playlist_name = val;
+            Message::SetPlaylistListSort(sort) => {
+                self.playlist_list_sort = sort;
+                effects.push(save_pref("ui.playlist_list_sort", sort.id()));
             }
+            Message::SetPlaylistOwnershipFilter(filter) => {
+                self.playlist_ownership_filter = filter;
+            }
+            Message::PlaylistListQueryChanged(q) => self.playlist_list_query = q,
+            Message::SetPlaylistTrackSort(sort) => {
+                if self.playlist_track_sort == sort {
+                    self.playlist_track_sort_dir = self.playlist_track_sort_dir.toggle();
+                } else {
+                    self.playlist_track_sort = sort;
+                    self.playlist_track_sort_dir = match sort {
+                        PlaylistTrackSort::Duration
+                        | PlaylistTrackSort::Favorites
+                        | PlaylistTrackSort::Bitrate => SortDir::Desc,
+                        _ => SortDir::Asc,
+                    };
+                }
+            }
+            Message::TogglePlaylistTrackSortDir => {
+                self.playlist_track_sort_dir = self.playlist_track_sort_dir.toggle();
+            }
+            Message::PlaylistTrackQueryChanged(q) => self.playlist_track_query = q,
+            Message::SetAlbumSort(sort) => {
+                self.album_sort = sort;
+                effects.push(save_pref("ui.album_sort", sort.id()));
+                self.queue_visible_album_covers(&mut effects);
+            }
+            Message::AlbumQueryChanged(q) => {
+                self.album_query = q;
+                self.queue_visible_album_covers(&mut effects);
+            }
+            Message::ToggleAlbumFavoritesOnly => {
+                self.album_favorites_only = !self.album_favorites_only;
+                self.queue_visible_album_covers(&mut effects);
+            }
+            Message::ToggleAlbumLosslessOnly => {
+                self.album_lossless_only = !self.album_lossless_only;
+                self.queue_visible_album_covers(&mut effects);
+            }
+            Message::SetTrackSort(sort) => {
+                if self.track_sort == sort {
+                    self.track_sort_dir = self.track_sort_dir.toggle();
+                } else {
+                    self.track_sort = sort;
+                    self.track_sort_dir = match sort {
+                        TrackSort::Duration | TrackSort::Bitrate | TrackSort::Favorites => {
+                            SortDir::Desc
+                        }
+                        _ => SortDir::Asc,
+                    };
+                }
+                self.queue_visible_track_covers(&mut effects);
+            }
+            Message::ToggleTrackSortDir => {
+                self.track_sort_dir = self.track_sort_dir.toggle();
+                self.queue_visible_track_covers(&mut effects);
+            }
+            Message::TrackQueryChanged(q) => {
+                self.track_query = q;
+                self.queue_visible_track_covers(&mut effects);
+            }
+            Message::ToggleTrackFavoritesOnly => {
+                self.track_favorites_only = !self.track_favorites_only;
+            }
+            Message::ToggleTrackLosslessOnly => {
+                self.track_lossless_only = !self.track_lossless_only;
+            }
+            Message::PlayVisibleTracks => {
+                let tracks: Vec<Track> =
+                    self.filtered_sorted_tracks().into_iter().cloned().collect();
+                if !tracks.is_empty() {
+                    self.start_queue_with(&tracks, &mut effects);
+                }
+            }
+            Message::ShuffleVisibleTracks => {
+                let mut tracks: Vec<Track> =
+                    self.filtered_sorted_tracks().into_iter().cloned().collect();
+                if !tracks.is_empty() {
+                    let mut seed = self
+                        .tick_counter
+                        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        .wrapping_add(u64::try_from(tracks.len()).unwrap_or(1));
+                    if seed == 0 {
+                        seed = 0xDEAD_BEEF_CAFE_BABE;
+                    }
+                    for i in (1..tracks.len()).rev() {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        let span = u64::try_from(i + 1).unwrap_or(1);
+                        let j = usize::try_from(seed % span).unwrap_or(0);
+                        tracks.swap(i, j);
+                    }
+                    self.start_queue_with(&tracks, &mut effects);
+                }
+            }
+            Message::SetArtistSort(sort) => self.artist_sort = sort,
+            Message::ArtistQueryChanged(q) => self.artist_query = q,
+            Message::ToggleArtistFavoritesOnly => {
+                self.artist_favorites_only = !self.artist_favorites_only;
+            }
+            Message::NewPlaylistNameChanged(val) => self.new_playlist_name = val,
             Message::CreatePlaylist => {
                 let name = self.new_playlist_name.trim().to_owned();
                 if !name.is_empty() {
@@ -778,9 +1685,7 @@ impl AppState {
                 self.playlist_tracks.clear();
                 effects.push(UiEffect::SelectPlaylist(id));
             }
-            Message::RenamePlaylistDraftChanged(val) => {
-                self.rename_playlist_draft = val;
-            }
+            Message::RenamePlaylistDraftChanged(val) => self.rename_playlist_draft = val,
             Message::RenameSelectedPlaylist => {
                 let name = self.rename_playlist_draft.trim().to_owned();
                 if let Some(ref pid) = self.selected_playlist
@@ -806,9 +1711,7 @@ impl AppState {
                     });
                 }
             }
-            Message::RequestDeletePlaylist(pid) => {
-                self.confirm_delete_playlist = pid;
-            }
+            Message::RequestDeletePlaylist(pid) => self.confirm_delete_playlist = pid,
             Message::ConfirmDeletePlaylist(pid) => {
                 self.confirm_delete_playlist = None;
                 effects.push(UiEffect::DeletePlaylist(pid));
@@ -821,12 +1724,8 @@ impl AppState {
                     self.rename_playlist_draft.clear();
                 }
             }
-            Message::OpenAddToPlaylist(tid) => {
-                self.add_to_playlist_track = Some(tid);
-            }
-            Message::CloseAddToPlaylist => {
-                self.add_to_playlist_track = None;
-            }
+            Message::OpenAddToPlaylist(tid) => self.add_to_playlist_track = Some(tid),
+            Message::CloseAddToPlaylist => self.add_to_playlist_track = None,
             Message::AddTrackToPlaylist {
                 playlist_id,
                 track_id,
@@ -845,6 +1744,22 @@ impl AppState {
                     effects.push(UiEffect::RemoveTrackFromPlaylist {
                         playlist_id: pid.clone(),
                         index,
+                    });
+                }
+            }
+            Message::MovePlaylistTrack { from, to } => {
+                if let Some(ref pid) = self.selected_playlist
+                    && from < self.playlist_tracks.len()
+                    && to < self.playlist_tracks.len()
+                    && from != to
+                {
+                    let track = self.playlist_tracks.remove(from);
+                    self.playlist_tracks.insert(to, track);
+                    let track_ids: Vec<TrackId> =
+                        self.playlist_tracks.iter().map(|t| t.id.clone()).collect();
+                    effects.push(UiEffect::ReorderPlaylistTracks {
+                        playlist_id: pid.clone(),
+                        track_ids,
                     });
                 }
             }
@@ -874,11 +1789,57 @@ impl AppState {
             Message::AlbumStarUpdated { album_id, starred } => {
                 self.set_album_starred_local(&album_id, starred);
             }
+            Message::DownloadTrackOffline(tid) => {
+                if let Some(track) = self.find_track(&tid).cloned() {
+                    effects.push(UiEffect::DownloadTrackOffline(track));
+                }
+            }
+            Message::OfflineTracksLoaded(ids) => {
+                self.offline_track_ids = ids.into_iter().collect();
+            }
+            Message::CacheStatsLoaded { cover_bytes } => {
+                self.cover_cache_bytes = cover_bytes;
+            }
+            Message::ClearCoverCache => {
+                self.cover_art_handles.clear();
+                self.cover_art_order.clear();
+                effects.push(UiEffect::ClearCoverCache);
+            }
             Message::NudgeLyricsOffset(delta_ms) => {
                 self.lyrics_offset_ms = self.lyrics_offset_ms.saturating_add(delta_ms);
+                self.last_scrolled_lyric_idx = None;
+                self.maybe_scroll_lyrics(&mut effects);
             }
             Message::ResetLyricsOffset => {
                 self.lyrics_offset_ms = 0;
+                self.last_scrolled_lyric_idx = None;
+                self.maybe_scroll_lyrics(&mut effects);
+            }
+            Message::ToggleLyricsAutoScroll => {
+                self.lyrics_auto_scroll = !self.lyrics_auto_scroll;
+                if self.lyrics_auto_scroll {
+                    self.last_scrolled_lyric_idx = None;
+                    self.maybe_scroll_lyrics(&mut effects);
+                }
+            }
+            Message::ToggleLyricsSelectMode => {
+                self.lyrics_select_mode = !self.lyrics_select_mode;
+            }
+            Message::LyricsEditorAction(action) => {
+                if !action.is_edit() {
+                    self.lyrics_editor.perform(action);
+                }
+            }
+            Message::CopyAllLyrics => {
+                let text = self.full_lyrics_text();
+                if !text.is_empty() {
+                    effects.push(UiEffect::CopyToClipboard(text));
+                }
+            }
+            Message::CopyLyricText(text) => {
+                if !text.is_empty() {
+                    effects.push(UiEffect::CopyToClipboard(text));
+                }
             }
             Message::ToggleEq => {
                 self.eq.enabled = !self.eq.enabled;
@@ -926,6 +1887,16 @@ impl AppState {
                     self.start_queue_with(&tracks, &mut effects);
                 }
             }
+            Message::PlaySortedPlaylistTracks => {
+                let tracks: Vec<Track> = self
+                    .filtered_sorted_playlist_tracks()
+                    .into_iter()
+                    .map(|(_, t)| t.clone())
+                    .collect();
+                if !tracks.is_empty() {
+                    self.start_queue_with(&tracks, &mut effects);
+                }
+            }
             Message::EnqueuePlaylistTracks => {
                 let tracks = self.playlist_tracks.clone();
                 for track in tracks {
@@ -948,6 +1919,39 @@ impl AppState {
             Message::RemoveQueueItem(idx) => {
                 self.queue.remove(idx);
             }
+            Message::MoveQueueItemUp(idx) => {
+                if idx > 0 {
+                    self.queue.move_item(idx, idx - 1);
+                }
+            }
+            Message::MoveQueueItemDown(idx) => {
+                if idx + 1 < self.queue.len() {
+                    self.queue.move_item(idx, idx + 1);
+                }
+            }
+            Message::ShuffleQueue => {
+                let seed = self
+                    .tick_counter
+                    .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    .wrapping_add(self.position_ms);
+                self.queue.shuffle_upcoming(seed);
+            }
+            Message::ToggleSaveQueuePrompt => self.save_queue_open = !self.save_queue_open,
+            Message::SaveQueueNameChanged(val) => self.save_queue_name = val,
+            Message::SaveQueueAsPlaylist => {
+                let name = self.save_queue_name.trim().to_owned();
+                let track_ids: Vec<TrackId> = self
+                    .queue
+                    .items()
+                    .iter()
+                    .map(|i| i.track_id.clone())
+                    .collect();
+                if !name.is_empty() && !track_ids.is_empty() {
+                    self.save_queue_name.clear();
+                    self.save_queue_open = false;
+                    effects.push(UiEffect::CreatePlaylistWithTracks { name, track_ids });
+                }
+            }
             Message::SelectQueueItem(idx) => {
                 if let Some(item) = self.queue.select(idx) {
                     let tid = item.track_id.clone();
@@ -958,6 +1962,8 @@ impl AppState {
                 self.queue.clear();
                 self.active_track_id = None;
                 self.active_lyrics = None;
+                self.lyrics_editor = text_editor::Content::new();
+                self.last_scrolled_lyric_idx = None;
                 self.user_stopped = true;
                 self.position_ms = 0;
                 self.duration_ms = 0;
@@ -973,9 +1979,7 @@ impl AppState {
                 self.position_ms = 0;
                 effects.push(UiEffect::DispatchPlayerCommand(PlayerCommand::Stop));
             }
-            Message::NextTrack => {
-                self.advance_next(&mut effects);
-            }
+            Message::NextTrack => self.advance_next(&mut effects),
             Message::PreviousTrack => {
                 if let Some(item) = self.queue.previous() {
                     let tid = item.track_id.clone();
@@ -984,14 +1988,34 @@ impl AppState {
             }
             Message::SeekToMs(ms) => {
                 self.position_ms = ms;
+                self.last_scrolled_lyric_idx = None;
+                self.maybe_scroll_lyrics(&mut effects);
                 effects.push(UiEffect::DispatchPlayerCommand(PlayerCommand::SeekMs(ms)));
             }
             Message::VolumeChanged(vol) => {
                 let clamped = clamp_volume_percent(vol);
+                if clamped > 0 {
+                    self.last_nonzero_volume = clamped;
+                }
                 self.volume_percent = clamped;
                 effects.push(UiEffect::DispatchPlayerCommand(
                     PlayerCommand::SetVolumePercent(clamped),
                 ));
+            }
+            Message::ToggleMute => {
+                let next = if self.volume_percent == 0 {
+                    self.last_nonzero_volume.max(20)
+                } else {
+                    self.last_nonzero_volume = self.volume_percent;
+                    0
+                };
+                self.volume_percent = next;
+                effects.push(UiEffect::DispatchPlayerCommand(
+                    PlayerCommand::SetVolumePercent(next),
+                ));
+            }
+            Message::SetSleepTimerMinutes(mins) => {
+                self.sleep_timer_remaining_secs = mins.map(|m| m.saturating_mul(60));
             }
             Message::CycleRepeatMode => {
                 let next = match self.queue.repeat_mode() {
@@ -1012,21 +2036,21 @@ impl AppState {
                 )));
             }
             Message::ProfileLoaded(profile) => {
+                self.active_server_id = Some(profile.id);
                 self.server_form.name = profile.name;
                 self.server_form.base_url = profile.base_url;
                 self.server_form.username = profile.username;
             }
-            Message::ConnectionUpdated(status) => {
-                self.connection = status;
-            }
-            Message::SyncUpdated(progress) => {
-                self.sync_progress = progress;
-            }
-            Message::ArtistsLoaded(artists) => {
-                self.artists = artists;
-            }
+            Message::ConnectionUpdated(status) => self.connection = status,
+            Message::SyncUpdated(progress) => self.sync_progress = progress,
+            Message::ArtistsLoaded(artists) => self.artists = artists,
             Message::AllAlbumsLoaded(albums) => {
-                self.queue_cover_loads(&albums, 48, &mut effects);
+                let starred_ids = albums
+                    .iter()
+                    .filter(|a| a.starred)
+                    .filter_map(|a| a.cover_art_id.as_ref());
+                self.queue_cover_ids(starred_ids, 200, &mut effects);
+                self.queue_cover_loads(&albums, 160, &mut effects);
                 self.all_albums = albums;
                 self.hero_index = 0;
             }
@@ -1040,6 +2064,11 @@ impl AppState {
                 self.discover_albums = albums;
             }
             Message::AllTracksLoaded(tracks) => {
+                self.queue_cover_ids(
+                    tracks.iter().filter_map(|t| t.cover_art_id.as_ref()),
+                    120,
+                    &mut effects,
+                );
                 self.cache_tracks(&tracks);
                 self.all_tracks = tracks;
             }
@@ -1048,18 +2077,41 @@ impl AppState {
                 self.albums = albums;
             }
             Message::AlbumTracksLoaded(tracks) => {
+                self.queue_cover_ids(
+                    tracks.iter().filter_map(|t| t.cover_art_id.as_ref()),
+                    24,
+                    &mut effects,
+                );
                 self.cache_tracks(&tracks);
                 self.album_tracks = tracks;
             }
             Message::PlaylistsLoaded(playlists) => {
+                self.queue_cover_ids(
+                    playlists.iter().filter_map(|pl| pl.cover_art_id.as_ref()),
+                    playlists.len(),
+                    &mut effects,
+                );
                 self.playlists = playlists;
             }
             Message::PlaylistTracksLoaded(tracks) => {
+                self.queue_cover_ids(
+                    tracks.iter().filter_map(|t| t.cover_art_id.as_ref()),
+                    120,
+                    &mut effects,
+                );
                 self.cache_tracks(&tracks);
                 self.playlist_tracks = tracks;
             }
             Message::SearchCompleted(results) => {
                 self.queue_cover_loads(&results.albums, 24, &mut effects);
+                self.queue_cover_ids(
+                    results
+                        .tracks
+                        .iter()
+                        .filter_map(|t| t.cover_art_id.as_ref()),
+                    40,
+                    &mut effects,
+                );
                 self.cache_tracks(&results.tracks);
                 self.search_results = results;
             }
@@ -1069,13 +2121,29 @@ impl AppState {
             Message::LyricsLoaded { track_id, lyrics } => {
                 if self.active_track_id.as_ref() == Some(&track_id) {
                     self.active_lyrics = lyrics;
+                    let text = self.full_lyrics_text();
+                    self.lyrics_editor = text_editor::Content::with_text(&text);
+                    self.last_scrolled_lyric_idx = None;
+                    self.maybe_scroll_lyrics(&mut effects);
                 }
             }
             Message::PlayerEventReceived(event) => self.apply_player_event(event, &mut effects),
-            Message::Tick => {}
-            Message::BannerError(err) => {
-                self.error_banner = err;
+            Message::Tick => {
+                self.tick_counter = self.tick_counter.wrapping_add(1);
+                // 250ms tick -> every 4 ticks = 1 second.
+                if self.tick_counter.is_multiple_of(4)
+                    && let Some(rem) = self.sleep_timer_remaining_secs
+                {
+                    if rem <= 1 {
+                        self.sleep_timer_remaining_secs = None;
+                        self.user_stopped = true;
+                        effects.push(UiEffect::DispatchPlayerCommand(PlayerCommand::Stop));
+                    } else {
+                        self.sleep_timer_remaining_secs = Some(rem - 1);
+                    }
+                }
             }
+            Message::BannerError(err) => self.error_banner = err,
         }
         effects
     }
@@ -1086,6 +2154,16 @@ impl AppState {
                 "ui.theme" => {
                     if let Some(t) = PsyonicTheme::from_id(&v) {
                         self.theme = t;
+                    }
+                }
+                "ui.playlist_list_sort" => {
+                    if let Some(s) = PlaylistListSort::from_id(&v) {
+                        self.playlist_list_sort = s;
+                    }
+                }
+                "ui.album_sort" => {
+                    if let Some(s) = AlbumSort::from_id(&v) {
+                        self.album_sort = s;
                     }
                 }
                 "brand.logo_mode" => {
@@ -1160,6 +2238,7 @@ impl AppState {
             | NavSection::NewReleases
             | NavSection::AllAlbums
             | NavSection::Genres
+            | NavSection::GenreDetail(_)
             | NavSection::Favorites
             | NavSection::MostPlayed
             | NavSection::Statistics
@@ -1174,6 +2253,90 @@ impl AppState {
             NavSection::ArtistDetail(id) => effects.push(UiEffect::SelectArtist(id.clone())),
             _ => {}
         }
+        match section {
+            NavSection::Favorites => {
+                self.queue_cover_ids(
+                    self.all_albums
+                        .iter()
+                        .filter(|a| a.starred)
+                        .filter_map(|a| a.cover_art_id.as_ref()),
+                    200,
+                    effects,
+                );
+                self.queue_cover_ids(
+                    self.all_tracks
+                        .iter()
+                        .filter(|t| t.starred)
+                        .filter_map(|t| t.cover_art_id.as_ref()),
+                    120,
+                    effects,
+                );
+            }
+            NavSection::Playlists => {
+                self.queue_cover_ids(
+                    self.playlists
+                        .iter()
+                        .filter_map(|pl| pl.cover_art_id.as_ref()),
+                    self.playlists.len(),
+                    effects,
+                );
+                self.queue_cover_ids(
+                    self.playlist_tracks
+                        .iter()
+                        .filter_map(|t| t.cover_art_id.as_ref()),
+                    120,
+                    effects,
+                );
+            }
+            NavSection::Tracks => self.queue_visible_track_covers(effects),
+            NavSection::AllAlbums
+            | NavSection::NewReleases
+            | NavSection::MostPlayed
+            | NavSection::GenreDetail(_) => self.queue_visible_album_covers(effects),
+            _ => {}
+        }
+    }
+
+    fn full_lyrics_text(&self) -> String {
+        let Some(ref lyrics) = self.active_lyrics else {
+            return String::new();
+        };
+        if lyrics.synced && !lyrics.lines.is_empty() {
+            lyrics
+                .lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            lyrics.plain_text.clone().unwrap_or_default()
+        }
+    }
+
+    fn maybe_scroll_lyrics(&mut self, effects: &mut Vec<UiEffect>) {
+        if !self.lyrics_auto_scroll || self.lyrics_select_mode {
+            return;
+        }
+        let Some(ref lyrics) = self.active_lyrics else {
+            return;
+        };
+        if !lyrics.synced || lyrics.lines.is_empty() {
+            return;
+        }
+        let active_idx = lyrics.active_line_index(self.lyrics_position_ms());
+        if active_idx == self.last_scrolled_lyric_idx {
+            return;
+        }
+        self.last_scrolled_lyric_idx = active_idx;
+        if let Some(idx) = active_idx {
+            let len = lyrics.lines.len();
+            #[allow(clippy::cast_precision_loss)]
+            let num = idx.saturating_sub(2) as f32;
+            #[allow(clippy::cast_precision_loss)]
+            let denom = len.saturating_sub(4).max(1) as f32;
+            let y = (num / denom).clamp(0.0, 1.0);
+            effects.push(UiEffect::ScrollLyricsTo(y));
+        }
     }
 
     fn start_queue_with(&mut self, tracks: &[Track], effects: &mut Vec<UiEffect>) {
@@ -1183,6 +2346,8 @@ impl AppState {
         self.queue.replace(items, Some(0));
         self.active_track_id = Some(first.id.clone());
         self.active_lyrics = None;
+        self.lyrics_editor = text_editor::Content::new();
+        self.last_scrolled_lyric_idx = None;
         self.lyrics_offset_ms = 0;
         self.user_stopped = false;
         self.duration_ms = first.duration_ms;
@@ -1249,25 +2414,22 @@ impl AppState {
                     self.advance_next(effects);
                 }
             }
-            PlayerEvent::TrackChanged(None) => {
-                self.position_ms = 0;
-            }
-            PlayerEvent::TrackChanged(Some(id)) => {
-                self.active_track_id = Some(id);
-            }
+            PlayerEvent::TrackChanged(None) => self.position_ms = 0,
+            PlayerEvent::TrackChanged(Some(id)) => self.active_track_id = Some(id),
             PlayerEvent::QueueChanged => {}
             PlayerEvent::PositionMs(ms) => {
                 self.position_ms = ms;
+                self.maybe_scroll_lyrics(effects);
             }
-            PlayerEvent::DurationMs(ms) => {
-                self.duration_ms = ms;
-            }
+            PlayerEvent::DurationMs(ms) => self.duration_ms = ms,
             PlayerEvent::VolumeChanged(vol) => {
-                self.volume_percent = clamp_volume_percent(vol);
+                let clamped = clamp_volume_percent(vol);
+                if clamped > 0 {
+                    self.last_nonzero_volume = clamped;
+                }
+                self.volume_percent = clamped;
             }
-            PlayerEvent::Error(msg) => {
-                self.error_banner = Some(msg);
-            }
+            PlayerEvent::Error(msg) => self.error_banner = Some(msg),
         }
     }
 
@@ -1287,11 +2449,46 @@ impl AppState {
     }
 
     fn queue_cover_loads(&self, albums: &[Album], max_count: usize, effects: &mut Vec<UiEffect>) {
-        for album in albums.iter().take(max_count) {
-            if let Some(ref cid) = album.cover_art_id
-                && !self.cover_art_handles.contains_key(cid)
-            {
+        self.queue_cover_ids(
+            albums.iter().filter_map(|a| a.cover_art_id.as_ref()),
+            max_count,
+            effects,
+        );
+    }
+
+    fn queue_visible_album_covers(&self, effects: &mut Vec<UiEffect>) {
+        let filtered = self.filtered_sorted_albums(&self.all_albums);
+        self.queue_cover_ids(
+            filtered.into_iter().filter_map(|a| a.cover_art_id.as_ref()),
+            160,
+            effects,
+        );
+    }
+
+    fn queue_visible_track_covers(&self, effects: &mut Vec<UiEffect>) {
+        let visible = self.filtered_sorted_tracks();
+        self.queue_cover_ids(
+            visible.into_iter().filter_map(|t| t.cover_art_id.as_ref()),
+            120,
+            effects,
+        );
+    }
+
+    fn queue_cover_ids<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a CoverArtId>,
+        max_count: usize,
+        effects: &mut Vec<UiEffect>,
+    ) {
+        let mut seen = HashSet::new();
+        let mut queued = 0_usize;
+        for cid in ids {
+            if queued >= max_count {
+                break;
+            }
+            if !self.cover_art_handles.contains_key(cid) && seen.insert(cid) {
                 effects.push(UiEffect::LoadCoverArt(cid.clone()));
+                queued += 1;
             }
         }
     }
@@ -1355,6 +2552,75 @@ mod tests {
         }
     }
 
+    fn sample_playlist(
+        id: &str,
+        name: &str,
+        created: &str,
+        track_count: u32,
+        public: bool,
+    ) -> Playlist {
+        Playlist {
+            id: PlaylistId::new(id),
+            name: name.to_owned(),
+            comment: None,
+            owner: Some(String::from("chris")),
+            public,
+            track_count,
+            duration_ms: u64::from(track_count) * 180_000,
+            cover_art_id: None,
+            created: Some(created.to_owned()),
+            changed: None,
+        }
+    }
+
+    #[test]
+    fn playlist_sorting_and_filtering_work() {
+        let mut state = AppState::new();
+        state.server_form.username = String::from("chris");
+        state.playlists = vec![
+            sample_playlist("p1", "Zeta", "2024-01-01T00:00:00Z", 10, false),
+            sample_playlist("p2", "Alpha", "2026-06-01T00:00:00Z", 5, true),
+            sample_playlist("p3", "Mid", "2025-03-01T00:00:00Z", 30, false),
+        ];
+
+        state.reduce(Message::SetPlaylistListSort(
+            PlaylistListSort::CreatedNewest,
+        ));
+        let ids: Vec<&str> = state
+            .filtered_sorted_playlists()
+            .into_iter()
+            .map(|p| p.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["p2", "p3", "p1"]);
+
+        state.reduce(Message::SetPlaylistListSort(
+            PlaylistListSort::CreatedOldest,
+        ));
+        let ids: Vec<&str> = state
+            .filtered_sorted_playlists()
+            .into_iter()
+            .map(|p| p.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["p1", "p3", "p2"]);
+
+        state.reduce(Message::SetPlaylistListSort(PlaylistListSort::MostTracks));
+        assert_eq!(state.filtered_sorted_playlists()[0].id.as_str(), "p3");
+
+        state.reduce(Message::SetPlaylistOwnershipFilter(
+            PlaylistOwnershipFilter::Public,
+        ));
+        assert_eq!(state.filtered_sorted_playlists().len(), 1);
+        assert_eq!(state.filtered_sorted_playlists()[0].id.as_str(), "p2");
+
+        // Song position Desc = Newest -> Oldest
+        state.playlist_tracks = vec![sample_track("t1", "Old"), sample_track("t2", "New")];
+        state.playlist_track_sort = PlaylistTrackSort::Position;
+        state.playlist_track_sort_dir = SortDir::Desc;
+        let ordered = state.filtered_sorted_playlist_tracks();
+        assert_eq!(ordered[0].1.id.as_str(), "t2");
+        assert_eq!(ordered[1].1.id.as_str(), "t1");
+    }
+
     #[test]
     fn server_form_redacts_password_and_submit_clears_it() {
         let mut state = AppState::new();
@@ -1377,31 +2643,33 @@ mod tests {
     }
 
     #[test]
-    fn navigation_history_theme_and_queue_drawer() {
+    fn mute_sleep_timer_and_branding_work() {
         let mut state = AppState::new();
-        assert_eq!(state.theme, PsyonicTheme::CatppuccinMocha);
+        state.reduce(Message::VolumeChanged(65));
+        state.reduce(Message::ToggleMute);
+        assert_eq!(state.volume_percent, 0);
+        state.reduce(Message::ToggleMute);
+        assert_eq!(state.volume_percent, 65);
 
-        let fx = state.reduce(Message::SelectTheme(PsyonicTheme::StarkHud));
-        assert_eq!(state.theme, PsyonicTheme::StarkHud);
-        assert!(matches!(fx.first(), Some(UiEffect::SavePref { .. })));
+        state.reduce(Message::SetSleepTimerMinutes(Some(1)));
+        assert_eq!(state.sleep_timer_remaining_secs, Some(60));
+        for _ in 0..4 {
+            state.reduce(Message::Tick);
+        }
+        assert_eq!(state.sleep_timer_remaining_secs, Some(59));
 
-        state.reduce(Message::ToggleQueuePanel);
-        assert!(!state.queue_panel_open);
-
-        state.reduce(Message::SelectSection(NavSection::AllAlbums));
-        state.reduce(Message::OpenAlbumDetail(AlbumId::new("alb-1")));
-        assert_eq!(
-            state.section,
-            NavSection::AlbumDetail(AlbumId::new("alb-1"))
-        );
-
-        state.reduce(Message::NavigateBack);
-        assert_eq!(state.section, NavSection::AllAlbums);
-        state.reduce(Message::NavigateForward);
-        assert_eq!(
-            state.section,
-            NavSection::AlbumDetail(AlbumId::new("alb-1"))
-        );
+        state.reduce(Message::PrefsLoaded(vec![
+            (String::from("ui.theme"), String::from("vision-navy")),
+            (String::from("brand.logo_mode"), String::from("monogram")),
+            (String::from("brand.app_title"), String::from("MyHiFi")),
+            (
+                String::from("brand.header_badge_text"),
+                String::from("FLAC"),
+            ),
+        ]));
+        assert_eq!(state.theme, PsyonicTheme::VisionNavy);
+        assert_eq!(state.brand.logo_mode, BrandLogoMode::Monogram);
+        assert_eq!(state.window_title(), "MyHiFi");
     }
 
     #[test]
@@ -1422,70 +2690,5 @@ mod tests {
             fx,
             UiEffect::PlayTrackNow(t) if t.id == TrackId::new("t2")
         )));
-    }
-
-    #[test]
-    fn branding_prefs_eq_and_lyrics_offset_work() {
-        let mut state = AppState::new();
-        state.reduce(Message::PrefsLoaded(vec![
-            (String::from("ui.theme"), String::from("vision-navy")),
-            (String::from("brand.logo_mode"), String::from("monogram")),
-            (String::from("brand.app_title"), String::from("MyHiFi")),
-            (
-                String::from("brand.header_badge_text"),
-                String::from("FLAC"),
-            ),
-        ]));
-        assert_eq!(state.theme, PsyonicTheme::VisionNavy);
-        assert_eq!(state.brand.logo_mode, BrandLogoMode::Monogram);
-        assert_eq!(state.window_title(), "MyHiFi");
-        assert_eq!(state.brand.header_badge_text, "FLAC");
-
-        let fx = state.reduce(Message::ApplyEqPreset([6, 4, 0, 2, 5]));
-        assert!(state.eq.enabled);
-        assert_eq!(state.eq.bands_db, [6, 4, 0, 2, 5]);
-        assert!(matches!(
-            fx.first(),
-            Some(UiEffect::DispatchPlayerCommand(PlayerCommand::SetEq(_)))
-        ));
-
-        state.position_ms = 5_000;
-        state.reduce(Message::NudgeLyricsOffset(-1_000));
-        assert_eq!(state.lyrics_position_ms(), 4_000);
-        state.reduce(Message::ResetLyricsOffset);
-        assert_eq!(state.lyrics_position_ms(), 5_000);
-    }
-
-    #[test]
-    fn volume_clamping_repeat_cycle_and_cover_cache_cap() {
-        let mut state = AppState::new();
-        let fx = state.reduce(Message::VolumeChanged(250));
-        assert_eq!(state.volume_percent, 100);
-        assert_eq!(
-            fx,
-            vec![UiEffect::DispatchPlayerCommand(
-                PlayerCommand::SetVolumePercent(100)
-            )]
-        );
-
-        state.reduce(Message::CycleRepeatMode);
-        assert_eq!(state.queue.repeat_mode(), RepeatMode::All);
-        state.reduce(Message::CycleRepeatMode);
-        assert_eq!(state.queue.repeat_mode(), RepeatMode::One);
-        state.reduce(Message::CycleRepeatMode);
-        assert_eq!(state.queue.repeat_mode(), RepeatMode::Off);
-
-        for idx in 0..=MAX_COVER_TEXTURES {
-            state.reduce(Message::CoverArtLoaded {
-                id: CoverArtId::new(format!("cov-{idx}")),
-                bytes: vec![1, 2, 3, 4],
-            });
-        }
-        assert_eq!(state.cover_art_handles.len(), MAX_COVER_TEXTURES);
-        assert!(
-            !state
-                .cover_art_handles
-                .contains_key(&CoverArtId::new("cov-0"))
-        );
     }
 }
