@@ -1,12 +1,9 @@
-//! Crisp monochrome Lucide-style SVG icons and the official `PsySonic` wordmark.
+//! Crisp monochrome Lucide-style SVG icons for `Kiite`.
 
 use iced::widget::svg::{self, Handle, Svg};
 use iced::{Color, Element, Length};
 
 use crate::state::Message;
-
-/// Official `PsySonic` wordmark SVG embedded at compile time.
-pub const PSYSONIC_LOGO: &[u8] = include_bytes!("../assets/psysonic-logo.svg");
 
 // Navigation icons (24x24 viewBox, stroke-width 1.8, round caps/joins)
 pub const HOME: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>"#;
@@ -124,17 +121,6 @@ pub fn icon<'a>(data: &'static [u8], size: f32, color: Color) -> Element<'a, Mes
     Svg::new(Handle::from_memory(data))
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
-        .style(move |_theme, _status| svg::Style { color: Some(color) })
-        .into()
-}
-
-/// Renders the official `PsySonic` wordmark SVG at `width` px tinted with `color`.
-#[must_use]
-pub fn logo<'a>(width: f32, color: Color) -> Element<'a, Message> {
-    let height = width * (134.93 / 594.45);
-    Svg::new(Handle::from_memory(PSYSONIC_LOGO))
-        .width(Length::Fixed(width))
-        .height(Length::Fixed(height))
         .style(move |_theme, _status| svg::Style { color: Some(color) })
         .into()
 }

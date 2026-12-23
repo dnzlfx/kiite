@@ -229,21 +229,17 @@ fn toggle_chip<'a>(
 
 fn brand_header<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
     let title = if state.brand.app_title.trim().is_empty() {
-        "Psyonic"
+        "Kiite"
     } else {
         state.brand.app_title.trim()
     };
 
     match state.brand.logo_mode {
-        BrandLogoMode::Wordmark => container(icons::logo(128.0, p.accent))
-            .padding([4, 10])
-            .width(Length::Fill)
-            .into(),
         BrandLogoMode::Monogram => {
             let initial = title
                 .chars()
                 .next()
-                .map_or_else(|| String::from("P"), |c| c.to_uppercase().to_string());
+                .map_or_else(|| String::from("K"), |c| c.to_uppercase().to_string());
             Row::new()
                 .spacing(10)
                 .padding([4, 10])
@@ -283,7 +279,7 @@ fn brand_header<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
                 .width(Length::Fill)
                 .into()
             } else {
-                container(icons::logo(128.0, p.accent))
+                container(text(title).size(20).color(p.accent))
                     .padding([4, 10])
                     .width(Length::Fill)
                     .into()
@@ -2896,7 +2892,7 @@ fn settings_view<'a>(state: &'a AppState, p: Palette) -> Element<'a, Message> {
                                     .color(p.text_secondary),
                             )
                             .push(
-                                text_input("Psyonic", &state.brand.app_title)
+                                text_input("Kiite", &state.brand.app_title)
                                     .on_input(Message::AppTitleChanged)
                                     .padding([9, 12])
                                     .size(13)

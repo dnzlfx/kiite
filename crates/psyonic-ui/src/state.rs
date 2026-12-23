@@ -305,50 +305,46 @@ impl ArtistSort {
     }
 }
 
-/// Display mode for the sidebar brand logo.
+/// Display mode for the sidebar brand header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BrandLogoMode {
     #[default]
-    Wordmark,
+    TextOnly,
+    Hidden,
     Monogram,
     IconOnly,
-    TextOnly,
     CustomImage,
-    Hidden,
 }
 
 impl BrandLogoMode {
     #[must_use]
-    pub const fn all() -> [Self; 6] {
+    pub const fn all() -> [Self; 5] {
         [
-            Self::Wordmark,
+            Self::TextOnly,
+            Self::Hidden,
             Self::Monogram,
             Self::IconOnly,
-            Self::TextOnly,
             Self::CustomImage,
-            Self::Hidden,
         ]
     }
 
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
-            Self::Wordmark => "wordmark",
+            Self::TextOnly => "text-only",
+            Self::Hidden => "hidden",
             Self::Monogram => "monogram",
             Self::IconOnly => "icon-only",
-            Self::TextOnly => "text-only",
             Self::CustomImage => "custom-image",
-            Self::Hidden => "hidden",
         }
     }
 
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
-            "wordmark" => Some(Self::Wordmark),
+            "wordmark" | "text-only" => Some(Self::TextOnly),
             "monogram" => Some(Self::Monogram),
             "icon-only" => Some(Self::IconOnly),
-            "text-only" => Some(Self::TextOnly),
             "custom-image" => Some(Self::CustomImage),
             "hidden" => Some(Self::Hidden),
             _ => None,
@@ -358,12 +354,11 @@ impl BrandLogoMode {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Wordmark => "Wordmark",
+            Self::TextOnly => "Text",
+            Self::Hidden => "Hidden",
             Self::Monogram => "Monogram",
             Self::IconOnly => "Icon",
-            Self::TextOnly => "Text",
             Self::CustomImage => "Custom",
-            Self::Hidden => "Hidden",
         }
     }
 }
@@ -386,9 +381,9 @@ pub struct BrandConfig {
 impl Default for BrandConfig {
     fn default() -> Self {
         Self {
-            logo_mode: BrandLogoMode::Wordmark,
+            logo_mode: BrandLogoMode::TextOnly,
             custom_logo_path: String::new(),
-            app_title: String::from("Psyonic"),
+            app_title: String::from("Kiite"),
             header_badge_text: String::new(),
             show_search_bar: true,
             show_server_status: true,
@@ -938,7 +933,7 @@ impl AppState {
     #[must_use]
     pub fn window_title(&self) -> String {
         let base = if self.brand.app_title.trim().is_empty() {
-            "Psyonic"
+            "Kiite"
         } else {
             self.brand.app_title.trim()
         };
@@ -2728,5 +2723,17 @@ mod tests {
         state.reduce(Message::HoverLyricLine(2));
         state.reduce(Message::ToggleLyricsSelectMode);
         assert_eq!(state.hovered_lyric_idx, None);
+    }
+
+    #[test]
+    fn default_branding_is_kiite_without_logo() {
+        let state = AppState::new();
+        assert_eq!(state.brand.app_title, "Kiite");
+        assert_eq!(state.brand.logo_mode, BrandLogoMode::TextOnly);
+        assert_eq!(state.window_title(), "Kiite");
+        assert_eq!(
+            BrandLogoMode::from_id("wordmark"),
+            Some(BrandLogoMode::TextOnly)
+        );
     }
 }

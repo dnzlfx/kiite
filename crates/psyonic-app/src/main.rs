@@ -15,7 +15,7 @@ use crate::runtime::AppRuntime;
 
 fn startup_banner() -> String {
     format!(
-        "Psyonic v{} (pure-Rust native desktop client, state: {:?})",
+        "Kiite v{} (pure-Rust native desktop client, state: {:?})",
         env!("CARGO_PKG_VERSION"),
         PlaybackState::default()
     )
@@ -106,6 +106,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let paths = resolve_app_paths()?;
     let runtime = AppRuntime::new(&paths)?;
 
+    #[cfg(target_os = "linux")]
+    let platform_specific = window::settings::PlatformSpecific {
+        application_id: String::from("kiite"),
+        ..Default::default()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let platform_specific = window::settings::PlatformSpecific::default();
+
     iced::application(
         move || PsyonicApp::boot(runtime.clone()),
         PsyonicApp::update,
@@ -115,6 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .theme(|app: &PsyonicApp| app.state.theme.iced_theme())
     .window(window::Settings {
         size: Size::new(1320.0, 820.0),
+        platform_specific,
         ..window::Settings::default()
     })
     .subscription(PsyonicApp::subscription)
@@ -130,7 +139,7 @@ mod tests {
     #[test]
     fn startup_banner_contains_name_and_version() {
         let banner = startup_banner();
-        assert!(banner.contains("Psyonic"));
+        assert!(banner.contains("Kiite"));
         assert!(banner.contains(env!("CARGO_PKG_VERSION")));
     }
 }

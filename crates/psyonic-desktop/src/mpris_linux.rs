@@ -45,13 +45,13 @@ impl MediaPlayer2Root {
     #[zbus(property)]
     #[allow(clippy::unused_self)]
     fn identity(&self) -> String {
-        String::from("Psyonic")
+        String::from("Kiite")
     }
 
     #[zbus(property)]
     #[allow(clippy::unused_self)]
     fn desktop_entry(&self) -> String {
-        String::from("psyonic")
+        String::from("kiite")
     }
 
     #[zbus(property)]

@@ -1,7 +1,7 @@
-# Psyonic
+# Kiite
 
-A 100% pure-Rust rewrite of Psysonic: a native desktop music client for Navidrome and
-OpenSubsonic-compatible servers with zero Tauri, React, or WebView dependencies.
+A 100% pure-Rust native desktop music client for Navidrome and OpenSubsonic-compatible servers
+(zero Tauri, React, or WebView dependencies).
 
 ## Goals
 

@@ -11,8 +11,8 @@ use psyonic_core::{
 use crate::DesktopBridge;
 use crate::error::DesktopError;
 
-/// Base `D-Bus` bus name prefix registered by Psyonic.
-pub const MPRIS_BUS_NAME_PREFIX: &str = "org.mpris.MediaPlayer2.psyonic";
+/// Base `D-Bus` bus name prefix registered by Kiite.
+pub const MPRIS_BUS_NAME_PREFIX: &str = "org.mpris.MediaPlayer2.kiite";
 
 /// Standard `MPRIS` 2 `D-Bus` object path.
 pub const MPRIS_OBJECT_PATH: &str = "/org/mpris/MediaPlayer2";

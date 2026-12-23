@@ -42,7 +42,7 @@ impl SubsonicHttpClient {
     ///
     /// Returns [`SubsonicError::Http`] if the underlying `HTTP` client cannot be initialized.
     pub fn new(profile: ServerProfile, credentials: Credentials) -> Result<Self, SubsonicError> {
-        let user_agent = format!("Psyonic/{}", env!("CARGO_PKG_VERSION"));
+        let user_agent = format!("Kiite/{}", env!("CARGO_PKG_VERSION"));
         let http = reqwest::Client::builder()
             .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
             .timeout(DEFAULT_REQUEST_TIMEOUT)

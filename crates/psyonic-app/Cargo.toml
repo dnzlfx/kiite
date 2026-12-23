@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 
 [[bin]]
-name = "psyonic"
+name = "kiite"
 path = "src/main.rs"
 
 [dependencies]

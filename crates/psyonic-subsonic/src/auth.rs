@@ -9,11 +9,11 @@ use zeroize::Zeroizing;
 
 use crate::error::SubsonicError;
 
-/// Subsonic REST API version advertised by Psyonic.
+/// Subsonic REST API version advertised by Kiite.
 pub const SUBSONIC_API_VERSION: &str = "1.16.1";
 
 /// Client identifier sent in the `c` query parameter.
-pub const CLIENT_NAME: &str = "Psyonic";
+pub const CLIENT_NAME: &str = "Kiite";
 
 /// In-memory server credentials supplied from the OS keyring boundary.
 ///
